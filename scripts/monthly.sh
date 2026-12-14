@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# UTC cron: 0 1,2 5 * * /path/to/scripts/monthly.sh --scheduled
+set -euo pipefail
+umask 077
+if [[ ${1:-} == --scheduled && $(TZ=Europe/Berlin date +%H) != 03 ]]; then exit 0; fi
+cd "$(dirname "$0")/.."
+D=${DISCOVERY_HOME:-"$HOME/www/.discovery"}
+py="$D/venv/bin/python"
+[[ -x "$py" ]] || { echo "Bitte zuerst scripts/setup.sh ausführen." >&2; exit 1; }
+exec 9>"$D/job.lock"
+flock -n 9 || { echo "Discovery läuft bereits." >&2; exit 75; }
+export TZ=Europe/Berlin
+through=$(date -d "$(date +%Y-%m-01) -1 day" +%F)
+month=${through%-*}
+mkdir -p "$D"/{logs,data,models,cache}
+exec > >(tee -a "$D/logs/$month.log") 2>&1
+trap 'echo "$(date -Is) Status: $?"' EXIT
+echo "$(date -Is) Monatslauf bis $through"
+export XDG_CACHE_HOME="$D/cache" HF_HOME="$D/cache/huggingface"
+export NUMBA_CACHE_DIR="$D/cache/numba" MPLCONFIGDIR="$D/cache/matplotlib"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=2
+export TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1
+corpus="$D/data/corpus.parquet"
+topics="$D/data/topics.json"
+args=()
+if [[ ${DISCOVERY_SEMANTIC:-0} == 1 ]]; then args+=(--semantic); fi
+"$py" -m discovery.export --output "$corpus" --through "$through"
+unset LAWDB_PASSWORD
+"$py" -m discovery.topics "$corpus" "$D/models" "$topics" "${args[@]}"
+# Only derived public artifacts may be readable by the web server.
+umask 022
+"$py" -m discovery.build "$corpus" "$topics" "${DISCOVERY_PUBLIC:-$PWD/public/data}" "$through"

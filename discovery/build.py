@@ -1,0 +1,198 @@
+"""Build static monthly discovery data without publishing the private corpus."""
+from collections import Counter, defaultdict
+from datetime import date
+from hashlib import blake2s
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import argparse
+import json
+import re
+
+import duckdb
+import pyarrow.parquet as pq
+from .signals import detect
+
+WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+COURTS = ("EuGH", "EuG")
+PHRASE, TOPIC, SUBJECT = "Formulierung", "Thema", "Rechtsgebiet"
+
+
+def quarter(day):
+    return day.year * 4 + (day.month - 1) // 3
+
+
+def texts(path):
+    for batch in pq.ParquetFile(path).iter_batches(batch_size=32, columns=["id", "text"]):
+        for row in batch.to_pylist():
+            if row['text']:
+                yield row['id'], row['text']
+
+
+def candidates(path, ids):
+    # Fixed, deterministic sample for vocabulary discovery only. Count on all texts.
+    sample = set(sorted(ids, key=lambda i: blake2s(str(i).encode()).digest())[:1200])
+    counts = Counter()
+    for i, text in texts(path):
+        if i not in sample:
+            continue
+        seen = set()
+        for sentence in re.split(r'[.!?;:\n\d]+', text[:30000].lower()):
+            tokens = WORD.findall(sentence)
+            for n in (3, 4, 5, 6, 7, 8):
+                for j in range(len(tokens)-n+1):
+                    if (len(tokens[j]) >= 5 or tokens[j] in ("nach", "im", "in", "aus", "unter")) and len(tokens[j+n-1]) >= 5:
+                        seen.add(' '.join(tokens[j:j+n]))
+        counts.update(sorted(seen))
+        if len(counts)>900000:
+            counts = Counter(dict(counts.most_common(250000)))
+    chosen = []
+    for phrase, count in counts.most_common():
+        if count < 3 or len(chosen) >= 160:
+            break
+        if not any(phrase in p or p in phrase for p in chosen):
+            chosen.append(phrase)
+    return set(chosen)
+
+
+def occurrences(text, prefixes):
+    for sentence in re.finditer(r'[^.!?;:\n\d]+', text):
+        words = list(WORD.finditer(sentence[0].lower()))
+        for j, word in enumerate(words):
+            for n in prefixes.get(word[0], ()):
+                if j+n <= len(words):
+                    phrase = ' '.join(w[0] for w in words[j:j+n])
+                    if phrase in prefixes[word[0]][n]:
+                        yield phrase, sentence.start()+word.start()
+
+
+def analyze(path, topics, asof):
+    with duckdb.connect(config={'memory_limit': '512MB', 'threads': 2}) as db:
+        rows = db.execute("""SELECT id, court, date, ecli, case_number, subjects, url,
+            section FROM read_parquet(?) ORDER BY date,id""", [str(path)]).fetchall()
+    if not rows or rows[-1][2] > asof.isoformat():
+        raise ValueError("Leeres Korpus oder Datum nach Stichtag")
+    first = int(rows[0][2][:4])*4
+    labels = [f"{i//4} Q{i%4+1}" for i in range(first, quarter(asof)+1)]
+    length = len(labels)
+    complete = length - int(asof.month % 3 != 0)
+    if complete < 1:
+        raise ValueError("Kein vollständiges Quartal")
+    documents = {}
+    points = []
+    coverage = defaultdict(lambda: [[0,0] for _ in labels])
+    groups = defaultdict(set)
+    for court in COURTS:
+        coverage[court, '']
+    for i, court, day, ecli, number, subjects, url, section in rows:
+        xy = topics.get('points',{}).get(str(i))
+        if xy:
+            points.append([*xy, court, day, number or ecli, url, topics['topics'][str(i)][0], subjects])
+        q = quarter(date.fromisoformat(day))-first
+        available = int(section not in ('short','missing'))
+        documents[i] = dict(date=day, ecli=ecli, case_number=number, url=url,
+                            court=court, section=section, q=q)
+        for subject in {'', *subjects}:
+            slot = coverage[court, subject][q]
+            slot[0] += 1
+            slot[1] += available
+            groups[court,subject].add(i)
+    keywords = candidates(path, [i for i,d in documents.items() if d['section'] not in ('short','missing')])
+    prefixes = defaultdict(lambda: defaultdict(set))
+    for phrase in keywords:
+        words = phrase.split()
+        prefixes[words[0]][len(words)].add(phrase)
+    hits = defaultdict(set)
+    for i, text in texts(path):
+        for phrase, _ in occurrences(text, prefixes):
+            hits[PHRASE, phrase].add(i)
+        for label in topics['topics'].get(str(i), []):
+            hits[TOPIC, label].add(i)
+    series, members = [], {}
+
+    def add(court, subject, kind, label, ids):
+        if not ids:
+            return
+        key = blake2s(json.dumps([court,subject,kind,label]).encode(),digest_size=10).hexdigest()
+        counts = Counter(documents[i]['q'] for i in ids)
+        quarters = [[n, n if kind == SUBJECT else avail, counts[j]]
+                    for j,(n,avail) in enumerate(coverage[court,subject])]
+        series.append(dict(key=key, court=court, subject=subject, type=kind,
+                           label=label, quarters=quarters))
+        members[key] = sorted(ids, key=lambda i: (documents[i]['date'],i))
+
+    for (court, subject), ids in sorted(groups.items()):
+        if subject:
+            add(court,'',SUBJECT,subject,ids)
+        if subject and len(ids)<150:
+            continue
+        for kind, limit in [(TOPIC, 8), (PHRASE, 12)]:
+            ranked = [(label, ids & values) for (t,label),values in hits.items() if t==kind]
+            ranked.sort(key=lambda pair: (-len(pair[1]),pair[0]))
+            for label, subset in ranked[:limit if subject else None]:
+                if len(subset)>=5:
+                    add(court,subject,kind,label,subset)
+    signals = detect([dict(key=s['key'], quarters=s['quarters'][:complete]) for s in series])
+    requests = defaultdict(list)
+    for s in series:
+        ids = members[s['key']]
+        s['signals'] = signals[s['key']]
+        def examples(target, selected):
+            target['examples'] = []
+            for i in dict.fromkeys(selected):
+                example = {k:v for k,v in documents[i].items() if k not in ('court','q')}
+                example['snippet'] = ''
+                target['examples'].append(example)
+                requests[i].append((example,s['type'],s['label']))
+        examples(s,ids[:2]+ids[-3:])
+        for signal in s['signals']:
+            before = [i for i in ids if signal['start']<=documents[i]['q']<signal['index']]
+            after = [i for i in ids if signal['index']<=documents[i]['q']<signal['end']]
+            examples(signal,before[-3:]+after[:3])
+    for i,text in texts(path):
+        if i not in requests:
+            continue
+        positions = {}
+        for phrase, pos in occurrences(text,prefixes):
+            positions.setdefault(phrase,pos)
+        for example, kind, label in requests[i]:
+            pos = positions.get(label,0)
+            if kind==TOPIC:
+                terms = [w for w in WORD.findall(label) if len(w)>4]
+                match = re.search('|'.join(map(re.escape,terms)), text, re.I) if terms else None
+                pos = match.start() if match else 0
+            start = max(0,pos-110)
+            example['snippet'] = ('…' if start else '') + ' '.join(text[start:start+300].split()) + ('…' if start+300<len(text) else '')
+    return dict(asof=asof.isoformat(), start=first//4, quarters=labels, series=series,
+                model=topics['model'], map=points, coverage={c:coverage[c,''] for c in COURTS},
+                sections=dict(Counter(d['section'] for d in documents.values())))
+
+
+def publish(data, folder):
+    folder.mkdir(parents=True,exist_ok=True)
+    month = data['asof'][:7]
+    def put(name, value):
+        target = folder/(name+'.json')
+        with NamedTemporaryFile('w',encoding='utf8',dir=folder,delete=False) as f:
+            json.dump(value, f, ensure_ascii=False, allow_nan=False, separators=(',',':'))
+        tmp = Path(f.name)
+        tmp.chmod(0o644)
+        tmp.replace(target)
+    put(month, data)
+    months = sorted([p.stem for p in folder.glob('????-??.json')], reverse=True)
+    put('archive', months)
+    if month==months[0]:
+        put('latest',data)
+
+
+if __name__=='__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source',type=Path)
+    parser.add_argument('topics',type=Path)
+    parser.add_argument('destination',type=Path)
+    parser.add_argument('asof',type=date.fromisoformat)
+    args = parser.parse_args()
+    result = analyze(args.source,json.loads(args.topics.read_text()),args.asof)
+    if not result['series'] or any(not sum(q[1] for q in values) for values in result['coverage'].values()):
+        raise ValueError('Unvollständiger Datenbestand')
+    publish(result,args.destination)
+    print(len(result['series']), 'Zeitreihen',sum(len(s['signals']) for s in result['series']), 'Signale')

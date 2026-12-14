@@ -1,0 +1,6 @@
+# Debian 12, CPython 3.11, x86_64. The CPU build avoids CUDA dependencies.
+torch @ https://download.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp311-cp311-manylinux_2_28_x86_64.whl
+bertopic==0.17.4
+sentence-transformers==6.3.0
+umap-learn==0.6.0
+hdbscan==0.8.44

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Themen, Formulierungen und statistische Strukturbrüche in deutschsprachigen Urteilen des EuGH und EuG erkunden.">
+  <title>Discovery · LawDB</title>
+  <link rel="stylesheet" href="discovery.css">
+  <script defer src="discovery.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap mast">
+    <a class="brand" href="./" aria-label="LawDB Discovery Startseite"><svg width="38" height="36" viewBox="0 0 38 36" aria-hidden="true">
+      <path d="M2 28L12 19L20 22L35 4M2 20L12 11L20 14L29 3M10 29L20 32L36 13" fill="none" stroke="currentColor" stroke-width="3"/>
+    </svg>LawDB <i>Discovery</i></a>
+    <label class="edition">Ausgabe <select id="month"><option value="latest">Aktuell</option></select></label>
+  </div>
+  <nav class="wrap" aria-label="Bereiche" id="nav"></nav>
+</header>
+<main class="wrap">
+  <div id="status" role="status">Daten werden geladen …</div>
+  <section id="content" hidden>
+    <div id="intro"></div>
+    <div id="controls">
+      <label>Gericht<select id="court"><option value="">Beide Gerichte</option><option>EuGH</option><option>EuG</option></select></label>
+      <label>Rechtsgebiet<select id="subject"></select></label>
+      <label>Suche<input id="search" type="search" placeholder="Begriff oder Wortfolge …" maxlength="120"></label>
+      <button id="clear" type="button">Zurücksetzen</button>
+    </div>
+    <section id="atlas" hidden aria-label="Themenlandkarte">
+      <div class="row"><h3>Themenlandkarte</h3><span id="mapCount" class="tag"></span></div>
+      <p class="note">Ein Punkt entspricht einem Urteil. Die zweidimensionale Projektion ist eine Annäherung. Punkte können sich überlagern. Wähle ein Urteil per Klick oder mit den Pfeiltasten.</p>
+      <div class="row"><label>Thema auf der Karte<select id="mapTopic"></select></label><small class="mapKey">● EuGH <span>● EuG</span></small></div>
+      <div class="plot"><canvas id="plot" tabindex="0" aria-label="Urteile erkunden. Pfeiltasten zur Auswahl, Eingabetaste öffnet das Urteil."></canvas><div id="marker" hidden></div><div id="tip" hidden></div></div>
+      <div id="mapLink" aria-live="polite"></div>
+    </section>
+    <div id="grid">
+      <section id="collection"><div id="count" role="status"></div><div id="list"></div></section>
+      <article id="detail"></article>
+    </div>
+    <div id="method"></div>
+  </section>
+  <noscript>Für den interaktiven Explorer wird JavaScript benötigt.</noscript>
+</main>
+<footer class="wrap"><a href="https://lawdb.eu/">LawDB.eu ↗</a><span>Europäische Rechtsprechung · Explorative Textanalyse</span></footer>
+</body>
+</html>
