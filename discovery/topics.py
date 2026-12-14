@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -12,11 +13,18 @@ import tempfile
 import numpy as np
 import pyarrow.parquet as pq
 
-VERSION = "v1"
+VERSION = "v2"
 ENCODER = "intfloat/multilingual-e5-base"
+
+
+def normalize(text):
+    """Use identical German spelling for features, inference and cache keys."""
+    return text.replace("ß", "ss").replace("ẞ", "ss")
+
+
 STOP = """aber alle aller allgemeinen also auch aufgrund bereits dass dabei dann daher
 dazu denen deren diese diesem diesen dieser dieses durch einem einen einer eines eigene
-gegen gemäß gericht gerichtshof haben hierzu ihrer ihre kann können müssen nicht nach
+gegen gemäss gericht gerichtshof haben hierzu ihrer ihre kann können müssen nicht nach
 oder sowie sind soweit unter über sich seine seiner seinen wird worden würde werden
 zwischen artikel absatz richtlinie verordnung rechtssache rechtssachen urteil urteile
 vorlagefrage frage kommission randnr randnummer verwiesen verfahren insbesondere
@@ -24,9 +32,42 @@ jedoch weil welche welcher welches zwar noch ohne wenn wurde beim damit sondern
 ausgangsverfahren angefochtenen vorliegenden entscheidung klägerin kläger streitigen""".split()
 
 
+_ARTIFACT = re.compile(
+    r"(?:[a-zäöü]*nungnr|derkanzler[a-z]*|rechtssachen?[ctf]|"
+    r"dergerichtshof[a-z]*|eurlex|nbsp|ampnbsp|cellar|doclang|docid|celex)"
+)
+_GENERIC = set("""habe hätte hatten hatte hätten habe werde wäre seien könne könnten
+    müsse müssten dürfe würde wurden könne falle fall fälle fällen keine kein keiner
+    keinen einem immer dabei daher dann erst falls frage fragen vorlagefragen erste
+    ersten zweite zweiten dritte dritten damals dieser bereits vorabentscheidung
+    insoweit vielmehr somit jedoch damit solle könne hierfür einem diesen vorliegenden
+    entsprechend ergibt folglich davon auch einen einer einem nicht kann gemacht
+    geltend macht rechtsprechung randnummern randnummer richtlinien artikel absätze
+    urteil urteile rechtssache rechtssachen gerichtshofs gerichts""".split())
+_HEADER = {"juridique", "avis", "important"}
+_FORMAL = {"vertrag", "vertrages", "vertrags", "luxemburg", "regierung", "regierungen",
+           "kanzler", "präsident", "verkündet", "sitzung", "bevollmächtigte", "bevollmächtigten"}
+
+
+def keep_labels(labels):
+    """Filter after ranking so a rejected topic cannot promote a weaker match."""
+    result = []
+    for label in dict.fromkeys(labels):
+        tokens = normalize(label.lower()).split(" · ")
+        words = set(tokens)
+        if any(_ARTIFACT.fullmatch(w) for w in words) or len(words & _HEADER) >= 2:
+            continue
+        if len(words & _FORMAL) >= 2 and ("luxemburg" in words or words <= _FORMAL):
+            continue
+        if sum(w in _GENERIC or len(w) < 3 or w.isdigit() for w in tokens) >= 2:
+            continue
+        result.append(label)
+    return result
+
+
 def batches(source):
     for batch in pq.ParquetFile(source).iter_batches(batch_size=64, columns=["id", "text"]):
-        rows = [(str(r["id"]), r["text"]) for r in batch.to_pylist()
+        rows = [(str(r["id"]), normalize(r["text"])) for r in batch.to_pylist()
                 if r["text"] and r["text"].strip()]
         if rows:
             yield rows
@@ -101,8 +142,8 @@ def nmf(source, folder, points=None):
                 first = row.max()
                 if first > 0:
                     weights[key] = row / first
-                    assignments[key] = list(dict.fromkeys(
-                        labels[i] for i in row.argsort()[::-1][:2] if row[i] >= .45 * first))
+                    assignments[key] = keep_labels(
+                        labels[i] for i in row.argsort()[::-1][:2] if row[i] >= .45 * first)
     if points is not None and weights:
         points.update(project(weights,np.stack(list(weights.values()))))
     return assignments
@@ -178,7 +219,7 @@ def semantic(source, folder, points=None):
         atomic_model((centers, labels), path)
     if points is not None:
         points.update(project(embeddings,np.stack(list(embeddings.values()))))
-    return {key: [labels[int((centers @ vector).argmax())]]
+    return {key: keep_labels([labels[int((centers @ vector).argmax())]])
             for key, vector in embeddings.items()}
 
 

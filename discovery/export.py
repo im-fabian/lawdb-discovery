@@ -52,10 +52,11 @@ def sections(raw):
     text = (raw or "").strip()
     if not text:
         return "", "", "missing"
-    if len(text) <= 1500:
-        return "", "", "short"
+    if re.match(r"Der vollständige Wortlaut eines für die .Stahlträger", text) or text.casefold() in {"auszug", "tenor", "urteil"}:
+        return "", "", "reference"
     text = re.sub(r"[^\S\n]+", " ", text.replace("\r", "\n"))
     text = re.sub(r" *\n+ *", "\n", text).strip()
+    original = text
     tenor = ""
     end = OPERATIVE.search(text)
     if end:
@@ -68,10 +69,10 @@ def sections(raw):
     if not start:
         start = QUESTION.search(text)
         mode = "partial"
-    if start and len(text[start.end():].strip()) >= 200:
+    if start and text[start.end():].strip():
         return text[start.end():].strip(), tenor, mode
-    if len(text.strip()) < 200:
-        return "", tenor, "short"
+    if re.search(r"(?im)^tenor\s*:?$", original) or not text.strip():
+        return original, tenor, "operative"
     return text.strip(), tenor, "unsegmented"
 
 
@@ -146,7 +147,7 @@ def write_snapshot(rows, output):
                     chunk.clear()
             if chunk:
                 writer.write_table(pa.Table.from_pylist(chunk, schema=schema))
-        if not counts or set(counts) <= {"short", "missing"}:
+        if not counts or set(counts) <= {"reference", "missing"}:
             raise ValueError("Keine auswertbaren Urteile, bisheriger Export bleibt erhalten.")
         temp.replace(output)
     finally:

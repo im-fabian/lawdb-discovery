@@ -36,9 +36,15 @@ class ExportTest(unittest.TestCase):
 
     def test_missing_and_ambiguous(self):
         self.assertEqual(sections(None), ("", "", "missing"))
-        self.assertEqual(sections("Auszug"), ("", "", "short"))
+        self.assertEqual(sections("Auszug"), ("", "", "reference"))
         self.assertEqual(sections("Text " * 400)[2], "unsegmented")
         self.assertEqual(sections("Zu den Vorlagefragen\n" + "Text " * 400)[2], "partial")
+
+    def test_short_decisions(self):
+        text = "Tenor\nDie Klage wird abgewiesen."
+        self.assertEqual(sections(text), (text, "", "operative"))
+        self.assertEqual(sections("Entscheidungsgründe\nDie Klage ist begründet.")[2], "reasons")
+        self.assertEqual(sections("Eine kurze Entscheidung.")[2], "unsegmented")
 
     def test_atomic_snapshot(self):
         import pyarrow.parquet as pq
