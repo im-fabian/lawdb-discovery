@@ -1,6 +1,8 @@
 import unittest
 
-from discovery.signals import detect
+import numpy as np
+
+from discovery.signals import _stability, detect
 
 
 def analyze(data):
@@ -8,6 +10,18 @@ def analyze(data):
 
 
 class SignalsTest(unittest.TestCase):
+    def test_short_bootstrap_can_choose_no_break(self):
+        # Only one allowable split; its location alone cannot establish stability.
+        null = np.array([[50, 10]] * 8)
+        strong = np.array([[50, 0]] * 4 + [[50, 50]] * 4)
+        self.assertLess(_stability(null, 4), .1)
+        self.assertEqual(_stability(strong, 4), 1.)
+
+    def test_bootstrap_requires_cases_and_active_quarters(self):
+        after = [[50, 50]] * 4
+        self.assertEqual(_stability(np.array([[7, 0]] * 4 + after), 4), 0.)
+        self.assertEqual(_stability(np.array([[0, 0]] + [[50, 0]] * 3 + after), 4), 0.)
+
     def test_break_and_recovery(self):
         low, high = [[50, 50, 1]] * 12, [[50, 50, 37]] * 10
         result = analyze([[0, 0, 0]] * 3 + low + high + low)

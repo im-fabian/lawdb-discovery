@@ -47,8 +47,9 @@ function method() {
       const [n,a]=years[y][c]||[0,0];
       return n?num(a)+' / '+num(n)+' · '+pct(a,n):'–';
     })]))+
-    '<h3>Wie lese ich die Zeitreihen?</h3><p>Bei Themen und Formulierungen teilen wir die Zahl der Urteile mit einem Treffer durch die Zahl der auswertbaren Texte in der Gruppe. Bei CURIA-Rechtsgebieten ist die Bezugsgröße die Gesamtzahl der Urteile. Das letzte Quartal kann unvollständig sein. Nur abgeschlossene Quartale gehen in die Signalprüfung ein. Zeiträume ohne auswertbare Texte bleiben leer. Die Reihen für beide Gerichte sind getrennt. Bei einem Rechtsgebietsfilter wird die Auswahl auf die dafür berechneten Reihen beschränkt.</p>'+
-    '<h3>Wie entstehen die Hinweise?</h3><p>PELT sucht anhand der binomialen Log-Likelihood nach Veränderungen. Wir verlangen mindestens vier Quartale und 30 Beobachtungen je Seite. Bei weniger als 80 % Textabdeckung unterbrechen wir die betrachtete Zeitreihe. Der exakte Fisher-Test wird für die Bruchpunktsuche nach Bonferroni und über die Reihen nach Benjamini und Hochberg korrigiert. Wir zeigen Strukturbrüche bis q = 0,05, deren Zeitpunkt in mindestens 80 von 100 parametrischen Bootstrap-Wiederholungen um höchstens zwei Quartale abweicht. Frühe Signale vergleichen die letzten vier mit den vorherigen zwölf abgeschlossenen Quartalen bei q ≤ 0,10, ohne Stabilitätstest. Pp. steht für Prozentpunkte.</p>'+
+    (db.sections?'<h3>Textgrundlage</h3><p>Für '+num(db.sections.reasons||0)+' Urteile wurden die Gründe anhand einer Überschrift erkannt. Bei '+num(db.sections.partial||0)+' weiteren Texten beginnt der Auszug beispielsweise bei den Vorlagefragen. Bei '+num(db.sections.unsegmented||0)+' Texten konnte der Beginn nicht zuverlässig erkannt werden. Diese können auch Sachverhalt und Parteivorbringen enthalten. '+num(db.sections.missing||0)+' Texte fehlen, '+num(db.sections.short||0)+' sind zu kurz.</p>':'')+
+    '<h3>Wie lese ich die Zeitreihen?</h3><p>Bei Themen und Formulierungen teilen wir die Zahl der Urteile mit einem Treffer durch die Zahl der auswertbaren Texte in der Gruppe. Bei CURIA-Rechtsgebieten ist die Bezugsgröße die Zahl der Urteile mit mindestens einer Rechtsgebietsangabe. Das letzte Quartal kann unvollständig sein. Nur abgeschlossene Quartale gehen in die Signalprüfung ein. Zeiträume ohne auswertbare Texte bleiben leer. Die Reihen für beide Gerichte sind getrennt. Bei einem Rechtsgebietsfilter wird die Auswahl auf die dafür berechneten Reihen beschränkt.</p>'+
+    '<h3>Wie entstehen die Hinweise?</h3><p>PELT sucht anhand der binomialen Log-Likelihood nach Veränderungen. Wir verlangen mindestens vier Quartale und 30 Beobachtungen je Seite. Bei weniger als 80 % Abdeckung unterbrechen wir die betrachtete Zeitreihe. Der exakte Fisher-Test wird für die Bruchpunktsuche nach Bonferroni und über die Reihen nach Benjamini und Hochberg korrigiert. Wir zeigen Strukturbrüche bis q = 0,05, deren Zeitpunkt in mindestens 80 von 100 parametrischen Bootstrap-Wiederholungen um höchstens zwei Quartale abweicht. Frühe Signale vergleichen die letzten vier mit den vorherigen zwölf abgeschlossenen Quartalen bei q ≤ 0,10, ohne Stabilitätstest. Pp. steht für Prozentpunkte.</p>'+
     (db.model?'<h3>Themenmodell</h3><p>'+esc(db.model)+'</p>':'')+
     '<h3>Grenzen der Interpretation</h3><p>Fehlende Texte, nachträgliche Ergänzungen und veränderte Fallzahlen beeinflussen die Zeitreihen. Die Ausschnitte dienen der Orientierung. Prüfe die Argumentation im vollständigen Urteil auf LawDB. Der Monatsbericht ist eine Momentaufnahme. Der Zeitpunkt eines Signals gibt den Zeitraum der Veränderung an.</p>';
 }
@@ -115,7 +116,7 @@ function chart(r) {
   data.forEach(([,a,b],i)=>{
     if(i>=start)svg.push('<rect x="'+(x(i)-step/2)+'" y="20" width="'+step+'" height="200" fill="transparent"><title>'+esc(db.quarters[i])+' · '+b+' / '+a+' · '+pct(b,a)+'</title></rect>');
   });
-  return svg.join('')+'</svg><small class="legend">Anteil je Quartal · Gestrichelt: Signal · Beige: unter 80 % Textabdeckung</small>';
+  return svg.join('')+'</svg><small class="legend">Anteil je Quartal · Gestrichelt: Signal · Beige: unter 80 % Abdeckung</small>';
 }
 function example(e) {
   const label=esc(e.case_number||e.ecli||e.date);
@@ -132,7 +133,7 @@ function detail() {
   const [n,a,b]=r.stats;
   const metadata=r.type==='Rechtsgebiet';
   $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><button id="csv">CSV ↓</button></div><h2>'+esc(r.label)+'</h2>'+
-    '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Alle Urteile':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
+    '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
     '<div id="chart">'+chart(r)+'</div>'+
     signals(r).map(s=>{
       const [h1,n1]=s.before,[h2,n2]=s.after;

@@ -1,6 +1,6 @@
 """Build static monthly discovery data without publishing the private corpus."""
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 from hashlib import blake2s
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -32,9 +32,7 @@ def candidates(path, ids):
     # Fixed, deterministic sample for vocabulary discovery only. Count on all texts.
     sample = set(sorted(ids, key=lambda i: blake2s(str(i).encode()).digest())[:1200])
     counts = Counter()
-    for i, text in texts(path):
-        if i not in sample:
-            continue
+    for i, text in sorted((i,t[:30000]) for i,t in texts(path) if i in sample):
         seen = set()
         for sentence in re.split(r'[.!?;:\n\d]+', text[:30000].lower()):
             tokens = WORD.findall(sentence)
@@ -46,7 +44,7 @@ def candidates(path, ids):
         if len(counts)>900000:
             counts = Counter(dict(counts.most_common(250000)))
     chosen = []
-    for phrase, count in counts.most_common():
+    for phrase, count in counts.most_common(5000):
         if count < 3 or len(chosen) >= 160:
             break
         if not any(phrase in p or p in phrase for p in chosen):
@@ -74,13 +72,14 @@ def analyze(path, topics, asof):
     first = int(rows[0][2][:4])*4
     labels = [f"{i//4} Q{i%4+1}" for i in range(first, quarter(asof)+1)]
     length = len(labels)
-    complete = length - int(asof.month % 3 != 0)
+    complete = quarter(asof + timedelta(days=1)) - first
     if complete < 1:
         raise ValueError("Kein vollständiges Quartal")
     documents = {}
     points = []
     coverage = defaultdict(lambda: [[0,0] for _ in labels])
     groups = defaultdict(set)
+    classified = Counter()
     for court in COURTS:
         coverage[court, '']
     for i, court, day, ecli, number, subjects, url, section in rows:
@@ -91,6 +90,8 @@ def analyze(path, topics, asof):
         available = int(section not in ('short','missing'))
         documents[i] = dict(date=day, ecli=ecli, case_number=number, url=url,
                             court=court, section=section, q=q)
+        if subjects:
+            classified[court,q] += 1
         for subject in {'', *subjects}:
             slot = coverage[court, subject][q]
             slot[0] += 1
@@ -114,7 +115,7 @@ def analyze(path, topics, asof):
             return
         key = blake2s(json.dumps([court,subject,kind,label]).encode(),digest_size=10).hexdigest()
         counts = Counter(documents[i]['q'] for i in ids)
-        quarters = [[n, n if kind == SUBJECT else avail, counts[j]]
+        quarters = [[n, classified[court,j] if kind == SUBJECT else avail, counts[j]]
                     for j,(n,avail) in enumerate(coverage[court,subject])]
         series.append(dict(key=key, court=court, subject=subject, type=kind,
                            label=label, quarters=quarters))

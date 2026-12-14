@@ -40,7 +40,7 @@ class _Binomial(BaseCost):
 
 
 def _stability(data, split):
-    """Fraction of 100 parametric bootstrap refits within two quarters."""
+    """Fraction of 100 parametric refits retaining a valid break within ±2 quarters."""
     n, h = data.T
     p = np.empty(len(n))
     for part in (slice(None, split), slice(split, None)):
@@ -51,9 +51,17 @@ def _stability(data, split):
     left = simulated[:, eligible]
     right = simulated[:, -1:] - left
     nl = n.cumsum()[eligible]
-    losses = _loss(nl, left) + _loss(n.sum() - nl, right)
-    refits = losses.argmin(axis=1) + 4
-    return float(np.mean(np.abs(refits - split) <= 2))
+    total = n.sum()
+    losses = _loss(nl, left) + _loss(total - nl, right)
+    best = losses.argmin(axis=1)
+    # Without the no-change model, every eight-quarter series would score 100%.
+    gain = _loss(total, simulated[:, -1]) - losses.min(axis=1)
+    active = (n > 0).cumsum()
+    observed = active[eligible][best]
+    supported = ((gain > math.log(total))
+                 & (nl[best] >= 30) & (total - nl[best] >= 30)
+                 & (observed >= 4) & (active[-1] - observed >= 4))
+    return float(np.mean(supported & (np.abs(best + 4 - split) <= 2)))
 
 
 def _compare(block, split, offset, kind, multiplicity):
