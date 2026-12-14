@@ -133,11 +133,12 @@ function detail() {
   const [n,a,b]=r.stats;
   const metadata=r.type==='Rechtsgebiet';
   $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><button id="csv">CSV ↓</button></div><h2>'+esc(r.label)+'</h2>'+
+    (r.type==='Textformat'?'<p>Diese Gruppe enthält typische Kopfzeilen oder zusammengezogene Wörter älterer Dokumente. Änderungen der Textaufbereitung können hier einen Bruch auslösen.</p>':'')+
     '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
     '<div id="chart">'+chart(r)+'</div>'+
     signals(r).map(s=>{
       const [h1,n1]=s.before,[h2,n2]=s.after;
-      return '<div class="signal"><b>'+(s.kind==='break'?'Strukturbruch':'Frühes Signal')+' · '+esc(db.quarters[s.index])+' · '+diff(s)+'</b><p>'+pct(h1,n1)+' ('+h1+'/'+n1+') → '+pct(h2,n2)+' ('+h2+'/'+n2+')</p><small>q '+(s.q<.001?'&lt; 0,001':s.q.toFixed(3).replace('.',','))+(s.kind==='break'?' · Stabilität '+pct(s.stability,1):'')+'</small>'+
+      return '<div class="signal"><b>'+(s.kind==='break'?'Strukturbruch':'Frühes Signal')+' · '+esc(db.quarters[s.index])+' · '+diff(s)+'</b><p>'+esc(db.quarters[s.start])+' – '+esc(db.quarters[s.index-1])+' im Vergleich zu '+esc(db.quarters[s.index])+' – '+esc(db.quarters[s.end-1])+'</p><p>'+pct(h1,n1)+' ('+h1+'/'+n1+') → '+pct(h2,n2)+' ('+h2+'/'+n2+')</p><small>q '+(s.q<.001?'&lt; 0,001':s.q.toFixed(3).replace('.',','))+(s.kind==='break'?' · Stabilität '+pct(s.stability,1):'')+'</small>'+
         (s.examples?.length?'<details><summary>Belege zum Signal</summary>'+s.examples.map(example).join('')+'</details>':'')+'</div>';
     }).join('')+
     '<details><summary>Quartalswerte anzeigen</summary>'+table(headers,r.quarters.map(([n,a,h],i)=>[db.quarters[i],num(n),num(a),num(h),pct(h,a)]).reverse())+'</details>'+
@@ -169,6 +170,17 @@ $('clear').onclick=()=>change({topic:'',court:'',subject:'',q:'',key:''});
 $('month').onchange=e=>{location.hash=path({month:e.target.value,key:'',subject:''})};
 window.addEventListener('resize',()=>{if(selected&&$('chart')) $('chart').innerHTML=chart(selected)});
 async function get(file){
+  if(file!=='archive' && typeof DecompressionStream!=='undefined'){
+    try{
+      const gz=await fetch('data/'+file+'.json.gz',{cache:'no-cache'});
+      if(gz.ok) {
+        const blob=await gz.blob();
+        const stream=new Uint8Array(await blob.slice(0,2).arrayBuffer())[0]===31 ?
+          blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
+        return await new Response(stream).json();
+      }
+    }catch{ /* Load the plain JSON if compression is unavailable. */ }
+  }
   const response=await fetch('data/'+file+'.json',{cache:'no-cache'});
   if(!response.ok) throw new Error(response.status);
   return response.json();
@@ -188,7 +200,13 @@ async function load(){
     const data=await get(file);
     if(id!==revision)return;
     data.file=file;
-    data.series.forEach(r=>{r.stats=sum(r.quarters);r.signals??=[]});
+    const isFormat=t=>/\b(juridique|avis|rechtssachec|nungnr|derkanzlera|sindnichterstattungsfähig)\b/i.test(t);
+    data.series.forEach(r=>{
+      r.stats=sum(r.quarters);
+      r.signals??=[];
+      if(r.type==='Thema' && isFormat(r.label))r.type='Textformat';
+    });
+    for(const point of data.map||[]) if(isFormat(point[6]))point[6]='Textformat · '+point[6];
     db=data;
     $('month').value=file;
     $('content').hidden=false;

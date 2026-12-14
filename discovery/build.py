@@ -5,6 +5,7 @@ from hashlib import blake2s
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import argparse
+import gzip
 import json
 import re
 
@@ -177,6 +178,12 @@ def publish(data, folder):
             json.dump(value, f, ensure_ascii=False, allow_nan=False, separators=(',',':'))
         tmp = Path(f.name)
         tmp.chmod(0o644)
+        if name != 'archive':
+            with NamedTemporaryFile(dir=folder,delete=False) as gz:
+                gz.write(gzip.compress(tmp.read_bytes(), compresslevel=6, mtime=0))
+            compressed = Path(gz.name)
+            compressed.chmod(0o644)
+            compressed.replace(target.with_suffix('.json.gz'))
         tmp.replace(target)
     put(month, data)
     months = sorted([p.stem for p in folder.glob('????-??.json')], reverse=True)
