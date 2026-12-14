@@ -176,6 +176,8 @@ def cache_embeddings(source, folder):
                 db.execute("INSERT INTO vectors VALUES (?, ?)", (digest, embedding.astype("f").tobytes()))
             db.execute("INSERT INTO current VALUES (?, ?)", (key, digest))
         db.commit()
+    # Keep vectors for the current snapshot only. SQLite reuses freed pages.
+    db.execute("DELETE FROM vectors WHERE digest NOT IN (SELECT digest FROM current)")
     db.commit()
     db.close()
 
