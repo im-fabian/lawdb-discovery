@@ -89,9 +89,13 @@ def case_metadata(rows):
     return result
 
 
-def judgment(row, metadata):
+def judgment(row, metadata, *, full=False):
     numbers, labels = metadata.get(row["id"], ([], {}))
-    text, tenor, section = sections(row["content_plain"])
+    if full:
+        text, tenor = row["content_plain"] or "", ""
+        section = "full" if text else "missing"
+    else:
+        text, tenor, section = sections(row["content_plain"])
     ecli = (row["ecli"] or "").strip()
     key = ecli or (row["celex"] or "").strip()
     return dict(
@@ -105,7 +109,7 @@ def judgment(row, metadata):
     )
 
 
-def stream(db, through):
+def stream(db, through, *, full=False):
     with db.cursor() as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
@@ -118,7 +122,7 @@ def stream(db, through):
             if key in seen:
                 raise ValueError(f"Doppelte Entscheidung: {key}")
             seen.add(key)
-            yield judgment(row, metadata)
+            yield judgment(row, metadata, full=full)
 
 
 def write_snapshot(rows, output):
@@ -164,6 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--through", type=date.fromisoformat, default=today.replace(day=1)-timedelta(days=1))
+    parser.add_argument("--full", action="store_true", help="Volltext für private Abschnittsanalyse")
     args = parser.parse_args()
     if not os.getenv("LAWDB_PASSWORD"):
         parser.error("LAWDB_PASSWORD fehlt")
@@ -173,7 +178,7 @@ def main():
         cursorclass=pymysql.cursors.SSDictCursor, charset="utf8mb4", autocommit=True,
         connect_timeout=15, read_timeout=180,
     ) as db:
-        counts = write_snapshot(stream(db, args.through), args.output)
+        counts = write_snapshot(stream(db, args.through, full=args.full), args.output)
     print(json.dumps({"through": args.through.isoformat(), "total": sum(counts.values()), "sections": counts}))
 
 
