@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 import re
 import resource
+import sqlite3
+from contextlib import closing
 import time
 
 import numpy as np
@@ -81,18 +83,54 @@ def passages(docs):
             if b['kind'] not in ('costs','operative') and re.search('[a-zäöü]',b['text'],re.I)]
 
 
+def read_report(folder):
+    path = folder/'review.html'
+    if not path.exists():
+        path = folder/'pilot2.html'
+
+    payload = path.read_text(encoding='utf-8').split('id="report">',1)[1].split('</script>',1)[0]
+    return json.loads(payload)
+
+
+def cached(folder, texts, batches):
+    """Commit each batch for resumability, keep only current content hashes."""
+    keys = [sha256((ENCODER+'|passage-480-v1|'+s).encode()).digest() for s in texts]
+    with closing(sqlite3.connect(folder/'passages.sqlite')) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS embeddings (k BLOB PRIMARY KEY, vec BLOB)")
+        db.execute("CREATE TEMP TABLE current (k BLOB PRIMARY KEY)")
+        db.executemany("INSERT OR IGNORE INTO current VALUES (?)", ((k,) for k in keys))
+        known = {k for k, in db.execute("SELECT k FROM embeddings")}
+        missing = {k:s for k,s in zip(keys,texts) if k not in known}
+        print('E5', len(texts), 'Blöcke, neu zu berechnen', len(missing))
+        if missing:
+            it = iter(missing)
+            for rows in batches(list(missing.values())):
+                with db:
+                    db.executemany("INSERT INTO embeddings VALUES (?,?)",
+                                   [(next(it),v.astype('f').tobytes()) for v in rows])
+        with db:
+            db.execute("DELETE FROM embeddings WHERE k NOT IN (SELECT k FROM current)")
+        data = dict(db.execute("SELECT k,vec FROM embeddings"))
+        return np.stack([np.frombuffer(data[k],dtype='f') for k in keys])
+
+
 def encode(folder, texts):
+    vectors = cached(folder, texts, encode_batches)
+    np.savez(folder/'vectors.npz', data=vectors, digest=digest(texts))
+
+
+def encode_batches(texts):
     import torch
     from sentence_transformers import SentenceTransformer
     torch.set_num_threads(2)
     model = SentenceTransformer(ENCODER,device='cpu')
     # Token offsets split long blocks without dropping their final sentences.
-    vectors = []
     for start in range(0,len(texts),64):
+        vectors = []
         windows, owners = [], []
         for i,s in enumerate(texts[start:start+64]):
             offsets = model.tokenizer(s,add_special_tokens=False,truncation=False,
-                                      return_offsets_mapping=True)['offset_mapping']
+                                      verbose=False,return_offsets_mapping=True)['offset_mapping']
             for group in np.array_split(np.asarray(offsets),max(1,(len(offsets)+479)//480)):
                 windows.append("passage: "+s[group[0][0]:group[-1][1]])
                 owners.append(i)
@@ -101,8 +139,8 @@ def encode(folder, texts):
             v = matrix[np.asarray(owners)==i].mean(axis=0)
             vectors.append(v/max(np.linalg.norm(v),1e-8))
         if start % 320 == 0:
-            print(len(vectors), '/', len(texts), time.strftime('%T'))
-    np.savez(folder/'vectors.npz', data=np.stack(vectors), digest=digest(texts))
+            print(start+len(vectors), '/', len(texts), time.strftime('%T'))
+        yield vectors
 
 
 def digest(texts):
@@ -164,7 +202,7 @@ def cluster(folder, docs, texts, preview):
 def main():
     start = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('phase', choices=['prepare','preview','encode','cluster'])
+    parser.add_argument('phase', choices=['prepare','preview','encode','cluster','cache'])
     parser.add_argument('folder',type=Path)
     parser.add_argument('--size',type=int,default=500)
     args = parser.parse_args()
@@ -173,6 +211,9 @@ def main():
         parser.error("Nur private Ausgabe")
     if args.phase == 'prepare':
         prepare(folder,args.size)
+    elif args.phase == 'cache':
+        docs = read_report(folder)['documents']
+        cached(folder, [b['text'] for b in passages(docs)], encode_batches)
     else:
         docs = json.loads((folder/'sample.json').read_text())
         texts = [b['text'] for b in passages(docs)]

@@ -19,7 +19,8 @@ trap 'rm -f -- "$p/raw.parquet" "$p/sample.json" "$p/vectors.npz"; echo "$(date 
 "$py" -m discovery.export --full --through "$(date -d yesterday +%F)" --output "$p/raw.parquet"
 "$py" -m discovery.pilot prepare "$p"
 rm -f -- "$p/raw.parquet"
-for phase in preview encode cluster; do
+for phase in encode cluster; do
   "$py" -m discovery.pilot "$phase" "$p"
 done
-rm -f -- "$p/preview.html"
+"$py" -m discovery.refine "$p"
+rm -f -- "$p/preview.html" "$p/review.html"

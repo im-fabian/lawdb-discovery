@@ -15,7 +15,7 @@ def sample():
                 documents=[dict(id=i, case_number=f"C-{i}/24", court="EuGH", date="2026-03-19",
                                 subjects=["Handel"], ecli="ECLI:EU:C:2026:216", text_origin="html",
                                 url="https://lawdb.eu/de_EU/rechtsprechung/123",
-                                blocks=[block, dict(block, topic=-1, kind="law"),
+                                blocks=[dict(block), dict(block, topic=-1, kind="law"),
                                         dict(block, topic=None, kind="unknown", rn_start=None)])
                            for i in [1, 2]])
 
@@ -35,11 +35,12 @@ class TestReview(unittest.TestCase):
                 write_review({"stats": {"bad": float("nan")}}, path)
             self.assertEqual(content, path.read_text(encoding="utf-8"))
 
-    @unittest.skipUnless(shutil.which("node"), "Requires Node.js for offline smoke test")
-    def test_filter_and_annotation(self):
+    def run_browser_script(self, report, assertions):
+        if not shutil.which("node"):
+            self.skipTest("Requires Node.js for offline smoke test")
         with TemporaryDirectory() as folder:
             path = Path(folder) / "review.html"
-            write_review(sample(), path)
+            write_review(report, path)
             content = path.read_text(encoding="utf-8")
         script = content.split("<script>")[1].split("</script>")[0]
         harness = r"""
@@ -53,7 +54,10 @@ class Element{
 const Option=Element,elements={};
 const document={getElementById:id=>elements[id]??=new Element(),createElement:()=>new Element()};
 document.getElementById('report').textContent=JSON.stringify(REPORT);
-""".replace("REPORT", json.dumps(sample()))
+""".replace("REPORT", json.dumps(report))
+        subprocess.run(["node"], input=harness + script + assertions, text=True, check=True)
+
+    def test_filter_and_annotation(self):
         assertions = """
 assert.equal(hits.length,6);
 $('topic').value='0';$('q').value='STRASSE';filter();
@@ -66,4 +70,42 @@ $('topic').value='null';filter();assert.equal(hits.length,2);
 $('kind').value='law';filter();assert.equal(hits.length,0);
 $('topic').value='-1';filter();assert.equal(hits.length,2);
 """
-        subprocess.run(["node"], input=harness + script + assertions, text=True, check=True)
+        self.run_browser_script(sample(), assertions)
+
+    def test_subtopics_issues_and_distinct_judgments(self):
+        report = sample()
+        report["topics"].update({"1": "Handel", "2": "Wettbewerb"})
+        report["subtopics"] = {"0.1": "Preise", "1.1": "Zoll"}
+        first, second = report["documents"]
+        base = first["blocks"][0]
+        first["blocks"].append(dict(base, topic=1, subtopic="1.1"))
+        first["blocks"].append(dict(base, topic=1, subtopic="1.1"))
+        for i in range(1, 4):
+            report["documents"].append(dict(second, id=2+i, blocks=[dict(base, topic=2)]))
+        base.update(subtopic="0.1", issues=["Zulässigkeit", "Frist"],
+                    issue_evidence={"Frist": "Zwei Monate", "Zulässigkeit": "Antrag unzulässig"})
+        self.run_browser_script(report, """
+assert.equal($('subFilter').hidden,false);
+assert.equal($('issueFilter').hidden,false);
+$('issue').value='Frist';$('issue').onchange();
+assert.equal(hits.length,1);
+assert(JSON.stringify($('block')).includes('Zwei Monate'));
+$('grade').value='Prozessuale Frage prüfen';annotate();
+assert.equal(notes.get('1:0').subtopic_label,'Preise');
+assert.deepEqual(notes.get('1:0').issues,['Zulässigkeit','Frist']);
+assert.equal(notes.get('1:0').issue_evidence.Frist,'Zwei Monate');
+$('reset').onclick();
+$('topic').value='1';$('topic').onchange();
+assert.deepEqual($('subtopic').children.map(el=>el.value),['','1.1']);
+$('subtopic').value='1.1';$('subtopic').onchange();assert.equal(hits.length,2);
+$('topic').value='0';$('topic').onchange();assert.equal($('subtopic').value,'');
+assert.equal(hits.length,2);
+$('subtopic').value='0.1';$('subtopic').onchange();assert.equal(hits.length,1);
+$('reset').onclick();
+for(const [breadth,topic,n] of [['1',1,2],['2',0,2],['3',2,3]]){
+  $('breadth').value=breadth;$('breadth').onchange();
+  assert.equal(hits.length,n);
+  assert(hits.every(e=>e.b.topic===topic));
+}
+$('reset').onclick();assert.equal(hits.length,11);
+""")

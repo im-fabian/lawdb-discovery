@@ -63,6 +63,9 @@ a{color:#006b60;text-underline-offset:3px}
 #record h2{margin:6px 0}
 #block{padding:20px 0}
 #block h3{margin:12px 0}
+.context{background:#eef5f2;border-left:3px solid #006b60;padding:12px 16px;margin:14px 0}
+.context p{font:17px/1.5 Georgia,serif;white-space:pre-wrap}
+.context b{display:block;margin-top:8px}
 blockquote{margin:16px 0;font:19px/1.65 Georgia,serif;white-space:pre-wrap}
 mark{background:#ffe5a6}
 #grading{border-top:1px solid #d4dad7;padding-top:18px}
@@ -70,7 +73,7 @@ mark{background:#ffe5a6}
 [hidden]{display:none!important}
 @media(max-width:780px){
 #filters{grid-template-columns:1fr 1fr}
-#filters label:first-child,#filters label:nth-child(4){grid-column:1/-1}
+#filters label:has(#topic),#filters label:has(#doc),#filters label:has(#issue){grid-column:1/-1}
 main{grid-template-columns:1fr;gap:12px}
 #list{max-height:190px}
 }
@@ -81,6 +84,12 @@ main{grid-template-columns:1fr;gap:12px}
 <div id="stats"></div>
 <section id="filters" aria-label="Filter">
 <label>Thema<select id="topic"></select></label>
+<label>Themenbreite<select id="breadth">
+<option value="">Alle Themenbreiten</option><option value="3">Ab 3 Urteilen</option>
+<option value="2">Genau 2 Urteile</option><option value="1">Einzelfall</option>
+</select></label>
+<label id="subFilter">Unterthema<select id="subtopic"></select></label>
+<label id="issueFilter">Prozessuale Frage<select id="issue"></select></label>
 <label>Teilbereich<select id="kind"></select></label>
 <label>Suche<input id="q" type="search" placeholder="Aktenzeichen, Rechtsgebiet oder Text"></label>
 <label>Urteil<select id="doc"></select></label>
@@ -99,6 +108,7 @@ main{grid-template-columns:1fr;gap:12px}
 <b>Eigene Prüfung</b>
 <label>Bewertung<select id="grade">
 <option value="">Noch offen</option><option>Stimmig</option><option>Thema prüfen</option>
+<option>Unterthema prüfen</option><option>Prozessuale Frage prüfen</option>
 <option>Teilbereich prüfen</option><option>Randnummern prüfen</option><option>Sonstiger Hinweis</option>
 </select></label>
 <label>Notiz<textarea id="note" rows="2" placeholder="Was fällt dir an dieser Stelle auf?"></textarea></label>
@@ -113,7 +123,8 @@ main{grid-template-columns:1fr;gap:12px}
 const $ = id => document.getElementById(id);
 const report = JSON.parse($('report').textContent);
 $('report').remove();
-const {documents,topics}=report;
+const {documents,topics,subtopics={}}=report;
+const subLabel=id=>subtopics[id]??('Unterthema '+id);
 const kinds={reasons:'Entscheidungsgründe',jurisdiction:'Zuständigkeit',admissibility:'Zulässigkeit',
   facts:'Sachverhalt',law:'Rechtlicher Rahmen',submissions:'Vorbringen',costs:'Kosten',
   operative:'Tenor',unknown:'Unklar'};
@@ -125,7 +136,11 @@ const rn=b=>b.rn_start==null?'Keine Randnummer erkannt':'Rn. '+b.rn_start+
 const title=d=>[d.court,d.case_number||d.ecli||d.id,d.date].filter(Boolean).join(' · ');
 const count=(map,key)=>map.set(key,(map.get(key)||0)+1);
 const topicCounts=new Map(),kindCounts=new Map(),notes=new Map();
-const entries=[],coverage=new Map();
+const entries=[],coverage=new Map(),subCoverage=new Map(),issueCounts=new Map();
+function include(map,topic,id){
+  if(!map.has(topic))map.set(topic,new Set());
+  map.get(topic).add(id);
+}
 function add(parent,tag,text,cls=''){
   const el=document.createElement(tag);
   el.textContent=text;
@@ -142,8 +157,9 @@ for(const d of documents){
   const meta=fold([d.case_number,d.ecli,d.date,d.court,...d.subjects].join(' '));
   d.blocks.forEach((b,i)=>{
     entries.push({d,b,i,meta,key:d.id+':'+i});
-    if(!coverage.has(b.topic))coverage.set(b.topic,new Set());
-    coverage.get(b.topic).add(d.id);
+    include(coverage,b.topic,d.id);
+    if(b.subtopic!=null)include(subCoverage,b.subtopic,d.id);
+    for(const question of new Set(b.issues||[]))count(issueCounts,question);
     count(topicCounts,b.topic);
     count(kindCounts,b.kind);
   });
@@ -154,16 +170,45 @@ function options(id,counts,all,name,value=String){
     $(id).add(new Option(name(key)+' · '+num(n),value(key)));
   }
 }
-const spread=t=>coverage.get(t).size===1?'Nur ein Urteil':num(coverage.get(t).size)+' Urteile';
-options('topic',topicCounts,'Alle Themen',t=>label(t)+' · '+spread(t)+' · Blöcke');
+const spread=(t,map=coverage)=>map.get(t).size===1?'Nur ein Urteil':num(map.get(t).size)+' Urteile';
+const matchesBreadth=t=>!$('breadth').value||(t!=null&&t>=0&&
+  Math.min(3,coverage.get(t).size)===Number($('breadth').value));
+function topicOptions(){
+  const selected=$('topic').value;
+  const counts=new Map([...topicCounts].filter(([t])=>matchesBreadth(t)));
+  $('topic').replaceChildren();
+  options('topic',counts,'Alle Themen',t=>label(t)+' · '+spread(t)+' · Blöcke');
+  if([...counts.keys()].some(t=>String(t)===selected))$('topic').value=selected;
+  subOptions();
+}
+function subOptions(){
+  const selected=$('subtopic').value, topic=$('topic').value;
+  const counts=new Map();
+  for(const {b} of entries){
+    if(b.subtopic!=null&&matchesBreadth(b.topic)&&(!topic||String(b.topic)===topic))
+      count(counts,b.subtopic);
+  }
+  $('subtopic').replaceChildren();
+  options('subtopic',counts,'Alle Unterthemen',id=>subLabel(id)+' · '+spread(id,subCoverage)+' · Blöcke');
+  if(counts.has(selected))$('subtopic').value=selected;
+  $('subtopic').disabled=!counts.size;
+}
+$('subFilter').hidden=!subCoverage.size;
+$('issueFilter').hidden=!issueCounts.size;
+topicOptions();
+options('issue',issueCounts,'Alle Fundstellen',q=>q);
 options('kind',kindCounts,'Alle Teilbereiche',k=>kinds[k]||k);
 let filtered=[],hits=[],index=0,query='';
 function filter(){
   query=fold($('q').value.trim());
   const topic=$('topic').value,kind=$('kind').value;
+  const sub=$('subtopic').value,issue=$('issue').value;
   filtered=entries.filter(({b,meta})=>
-    (!topic||String(b.topic)===topic)&&(!kind||kind===b.kind)&&
-    (!query||meta.includes(query)||fold(b.heading).includes(query)||fold(b.text).includes(query)));
+    matchesBreadth(b.topic)&&(!topic||String(b.topic)===topic)&&(!kind||kind===b.kind)&&
+    (!sub||b.subtopic===sub)&&(!issue||b.issues?.includes(issue))&&
+    (!query||meta.includes(query)||fold(b.heading).includes(query)||fold(b.text).includes(query)||
+      fold(label(b.topic)).includes(query)||(b.subtopic!=null&&fold(subLabel(b.subtopic)).includes(query))||
+      b.issues?.some(q=>fold(q).includes(query)||fold(b.issue_evidence?.[q]).includes(query))));
   const counts=new Map();
   for(const e of filtered) count(counts,e.d);
   const doc=$('doc').value;
@@ -225,6 +270,18 @@ function show(i){
   add(section,'p',rn(b)+' · '+(kinds[b.kind]||b.kind),'tag');
   add(section,'h3',label(b.topic));
   if(b.topic>=0&&b.topic!=null)add(section,'p',spread(b.topic)+' in der Stichprobe · '+num(topicCounts.get(b.topic))+' Blöcke','hint');
+  if(b.subtopic!=null){
+    add(section,'h3','Unterthema · '+subLabel(b.subtopic));
+    add(section,'p',spread(b.subtopic,subCoverage)+' in der Stichprobe','hint');
+  }
+  if(b.issues?.length){
+    const box=add(section,'div','','context');
+    add(box,'div','Prozessuale Fragen','tag');
+    for(const issue of b.issues){
+      add(box,'b',issue);
+      if(b.issue_evidence?.[issue])add(box,'p',b.issue_evidence[issue]);
+    }
+  }
   if(b.heading)add(section,'b',b.heading);
   const quote=add(section,'blockquote','');
   if(!query) quote.textContent=b.text;
@@ -252,7 +309,9 @@ function annotate(){
   const grade=$('grade').value,note=$('note').value;
   if(grade||note.trim())notes.set(key,{id:d.id,case_number:d.case_number,ecli:d.ecli,
     block:i+1,start:b.start,end:b.end,rn_start:b.rn_start,rn_end:b.rn_end,kind:b.kind,
-    topic:b.topic,label:label(b.topic),grade,note});
+    topic:b.topic,label:label(b.topic),subtopic:b.subtopic??null,
+    subtopic_label:b.subtopic==null?null:subLabel(b.subtopic),
+    issues:b.issues||[],issue_evidence:b.issue_evidence||{},grade,note});
   else notes.delete(key);
   progress();
   listing();
@@ -269,12 +328,15 @@ $('save').onclick=()=>{
 $('prev').onclick=()=>show(index-1);
 $('next').onclick=()=>show(index+1);
 $('random').onclick=()=>show(Math.floor(Math.random()*hits.length));
-$('topic').onchange=$('kind').onchange=filter;
+$('breadth').onchange=()=>{topicOptions();filter()};
+$('topic').onchange=()=>{subOptions();filter()};
+$('issue').onchange=$('subtopic').onchange=$('kind').onchange=filter;
 $('doc').onchange=choose;
 let timer;
 $('q').oninput=()=>{clearTimeout(timer);timer=setTimeout(filter,220)};
 $('reset').onclick=()=>{
-  for(const id of ['topic','kind','doc','q'])$(id).value='';
+  for(const id of ['topic','subtopic','breadth','issue','kind','doc','q'])$(id).value='';
+  topicOptions();
   filter();
 };
 progress();
