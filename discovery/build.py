@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from hashlib import blake2s
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 import argparse
 import gzip
 import json
@@ -35,8 +35,8 @@ def candidates(path, ids):
     counts = Counter()
     for i, text in sorted((i,t[:30000]) for i,t in texts(path) if i in sample):
         seen = set()
-        for sentence in re.split(r'[.!?;:\n\d]+', text[:30000].lower()):
-            tokens = WORD.findall(sentence)
+        for sentence in re.split(r'[.!?;:\n\d]+', text[:30000]):
+            tokens = [word.casefold() for word in WORD.findall(sentence)]
             for n in (3, 4, 5, 6, 7, 8):
                 for j in range(len(tokens)-n+1):
                     if (len(tokens[j]) >= 5 or tokens[j] in ("nach", "im", "in", "aus", "unter")) and len(tokens[j+n-1]) >= 5:
@@ -55,19 +55,29 @@ def candidates(path, ids):
 
 def occurrences(text, prefixes):
     for sentence in re.finditer(r'[^.!?;:\n\d]+', text):
-        words = list(WORD.finditer(sentence[0].lower()))
-        for j, word in enumerate(words):
-            for n in prefixes.get(word[0], ()):
+        # Match the original text first. Case-folding ß to ss changes character offsets.
+        words = list(WORD.finditer(sentence[0]))
+        tokens = [word[0].casefold() for word in words]
+        for j, token in enumerate(tokens):
+            for n, phrases in prefixes.get(token, {}).items():
                 if j+n <= len(words):
-                    phrase = ' '.join(w[0] for w in words[j:j+n])
-                    if phrase in prefixes[word[0]][n]:
-                        yield phrase, sentence.start()+word.start()
+                    phrase = ' '.join(tokens[j:j+n])
+                    if phrase in phrases:
+                        yield phrase, sentence.start()+words[j].start()
+
+
+def topic_position(text, label):
+    # Search in the original so evidence snippets retain both spelling and position.
+    terms = [re.escape(w.casefold()).replace("ss", "(?:ss|ß)") for w in WORD.findall(label)
+             if len(w.casefold()) > 4]
+    match = re.search('|'.join(terms), text, re.I) if terms else None
+    return match.start() if match else 0
 
 
 def analyze(path, topics, asof):
     with duckdb.connect(config={'memory_limit': '512MB', 'threads': 2}) as db:
         rows = db.execute("""SELECT id, court, date, ecli, case_number, subjects, url,
-            section FROM read_parquet(?) ORDER BY date,id""", [str(path)]).fetchall()
+            section, coalesce(length(text), 0) > 0 FROM read_parquet(?) ORDER BY date,id""", [str(path)]).fetchall()
     if not rows or rows[-1][2] > asof.isoformat():
         raise ValueError("Leeres Korpus oder Datum nach Stichtag")
     first = int(rows[0][2][:4])*4
@@ -78,17 +88,27 @@ def analyze(path, topics, asof):
         raise ValueError("Kein vollständiges Quartal")
     documents = {}
     points = []
+    text_ids = []
     coverage = defaultdict(lambda: [[0,0] for _ in labels])
     groups = defaultdict(set)
     classified = Counter()
+    years = asof.year - first//4 + 1
+    annual = {c: {'Gesamt': [0]*years, SUBJECT: {}, TOPIC: {}} for c in COURTS}
     for court in COURTS:
         coverage[court, '']
-    for i, court, day, ecli, number, subjects, url, section in rows:
+    for i, court, day, ecli, number, subjects, url, section, available in rows:
+        assigned = topics['topics'].get(str(i)) or []
+        year = int(day[:4]) - first//4
+        annual[court]['Gesamt'][year] += 1
+        for kind, values in ((SUBJECT, subjects), (TOPIC, assigned)):
+            for value in dict.fromkeys(values):
+                annual[court][kind].setdefault(value, [0]*years)[year] += 1
         xy = topics.get('points',{}).get(str(i))
         if xy:
-            points.append([*xy, court, day, number or ecli, url, topics['topics'][str(i)][0], subjects])
+            points.append([*xy, court, day, number or ecli, url, assigned[0] if assigned else 'Ohne Themenzuordnung', subjects])
         q = quarter(date.fromisoformat(day))-first
-        available = int(section not in ('short','missing'))
+        if available:
+            text_ids.append(i)
         documents[i] = dict(date=day, ecli=ecli, case_number=number, url=url,
                             court=court, section=section, q=q)
         if subjects:
@@ -98,7 +118,7 @@ def analyze(path, topics, asof):
             slot[0] += 1
             slot[1] += available
             groups[court,subject].add(i)
-    keywords = candidates(path, [i for i,d in documents.items() if d['section'] not in ('short','missing')])
+    keywords = candidates(path, text_ids)
     prefixes = defaultdict(lambda: defaultdict(set))
     for phrase in keywords:
         words = phrase.split()
@@ -107,7 +127,7 @@ def analyze(path, topics, asof):
     for i, text in texts(path):
         for phrase, _ in occurrences(text, prefixes):
             hits[PHRASE, phrase].add(i)
-        for label in topics['topics'].get(str(i), []):
+        for label in topics['topics'].get(str(i)) or []:
             hits[TOPIC, label].add(i)
     series, members = [], {}
 
@@ -159,37 +179,33 @@ def analyze(path, topics, asof):
         for example, kind, label in requests[i]:
             pos = positions.get(label,0)
             if kind==TOPIC:
-                terms = [w for w in WORD.findall(label) if len(w)>4]
-                match = re.search('|'.join(map(re.escape,terms)), text, re.I) if terms else None
-                pos = match.start() if match else 0
+                pos = topic_position(text, label)
             start = max(0,pos-110)
             example['snippet'] = ('…' if start else '') + ' '.join(text[start:start+300].split()) + ('…' if start+300<len(text) else '')
-    return dict(asof=asof.isoformat(), start=first//4, quarters=labels, series=series,
+    return dict(asof=asof.isoformat(), start=first//4, quarters=labels, series=series, annual=annual,
                 model=topics['model'], map=points, coverage={c:coverage[c,''] for c in COURTS},
                 sections=dict(Counter(d['section'] for d in documents.values())))
 
 
+LEGACY_FILE = re.compile(r"archive\.json|(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])\.json(?:\.gz)?")
+
+
 def publish(data, folder):
-    folder.mkdir(parents=True,exist_ok=True)
-    month = data['asof'][:7]
-    def put(name, value):
-        target = folder/(name+'.json')
-        with NamedTemporaryFile('w',encoding='utf8',dir=folder,delete=False) as f:
-            json.dump(value, f, ensure_ascii=False, allow_nan=False, separators=(',',':'))
-        tmp = Path(f.name)
-        tmp.chmod(0o644)
-        if name != 'archive':
-            with NamedTemporaryFile(dir=folder,delete=False) as gz:
-                gz.write(gzip.compress(tmp.read_bytes(), compresslevel=6, mtime=0))
-            compressed = Path(gz.name)
-            compressed.chmod(0o644)
-            compressed.replace(target.with_suffix('.json.gz'))
-        tmp.replace(target)
-    put(month, data)
-    months = sorted([p.stem for p in folder.glob('????-??.json')], reverse=True)
-    put('archive', months)
-    if month==months[0]:
-        put('latest',data)
+    folder.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=folder) as staging:
+        report = Path(staging) / 'latest.json'
+        compressed = report.with_suffix('.json.gz')
+        with report.open('w', encoding='utf8') as f:
+            json.dump(data, f, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+        compressed.write_bytes(gzip.compress(report.read_bytes(), compresslevel=6, mtime=0))
+        report.chmod(0o644)
+        compressed.chmod(0o644)
+        compressed.replace(folder / compressed.name)
+        report.replace(folder / report.name)
+    # Only retire legacy reports once both new public files are in place.
+    for path in folder.iterdir():
+        if LEGACY_FILE.fullmatch(path.name) and not path.is_symlink() and path.is_file():
+            path.unlink(missing_ok=True)
 
 
 if __name__=='__main__':

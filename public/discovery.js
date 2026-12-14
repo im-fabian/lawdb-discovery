@@ -7,24 +7,40 @@ const pct = (n,d) => d ? decimal(n/d*100)+' %' : '–';
 const delta = ({before:[a,b], after:[c,d]}) => (c/d-a/b)*100;
 const diff = s => (delta(s)>0?'+':'') + decimal(delta(s)) + ' Pp.';
 const sum = rows => rows.reduce(([n,a,h],[x,y,z=0])=>[n+x,a+y,h+z],[0,0,0]);
+const searchText = value => String(value??'').trim().toLowerCase().replaceAll('ß','ss');
 const pages = {
-  bericht:['Monatsbericht','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
+  bericht:['Überblick','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
   brueche:['Strukturbrüche','Wendepunkte im Zeitverlauf','Vergleiche Zeiträume vor und nach einem statistischen Bruch. Auch Änderungen des Fallmixes oder der Übersetzungspraxis können eine Verschiebung erklären.'],
   sprache:['Sprache','Wie formulieren die Gerichte?','Verfolge, in wie vielen Urteilen eine Wortfolge vorkommt. Mehrfache Nennungen im selben Urteil zählen einmal.'],
+  jahre:['Jahresvergleich','Entwicklung nach Jahren','Vergleiche die Zahl der Urteile von EuGH und EuG insgesamt, nach Rechtsgebiet oder nach automatisch erkanntem Thema.'],
   korpus:['Korpus & Methodik','Welche Urteile fließen ein?','Die Auswertung umfasst deutschsprachige Urteile von EuGH und EuG. Die Abdeckung zeigt, für wie viele Urteile ein auswertbarer Text vorliegt.']
 };
-let db, state, revision=0, rows=[], selected;
+let db, state, rows=[], selected;
 const path = options => {
   const p=new URLSearchParams();
-  for(const [k,v] of Object.entries({...state,...options})) if(v && !(k==='month'&&v==='latest')) p.set(k,v);
+  const params={...state,...options};
+  if(params.page!=='jahre'){
+    for(const key of ['ykind','ylabel','ycourt','yfrom','yto']) delete params[key];
+  }
+  if(!['bericht','brueche'].includes(params.page)){
+    for(const key of ['kind','direction','from']) delete params[key];
+  }
+  for(const [k,v] of Object.entries(params)) if(v) p.set(k,v);
   return '#'+p;
 };
 function change(options) {
   history.replaceState(null,'',path(options));
   render();
 }
-const signals = r => r.signals.filter(s=>state.page!=='brueche'||s.kind==='break').sort((a,b)=>b.index-a.index);
+const signals = r => r.signals.filter(s=>{
+  if(!['bericht','brueche'].includes(state.page)) return true;
+  if(state.page==='brueche' && s.kind!=='break') return false;
+  if(state.from && Number(db.quarters[s.index].slice(0,4))<Number(state.from)) return false;
+  if(state.direction==='up') return delta(s)>0;
+  if(state.direction==='down') return delta(s)<0;
+  return true;
+}).sort((a,b)=>b.index-a.index);
 const last = r => signals(r)[0];
 function table(headers,body) {
   return '<div class="scroll"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
@@ -47,37 +63,50 @@ function method() {
       const [n,a]=years[y][c]||[0,0];
       return n?num(a)+' / '+num(n)+' · '+pct(a,n):'–';
     })]))+
-    (db.sections?'<h3>Textgrundlage</h3><p>Für '+num(db.sections.reasons||0)+' Urteile wurden die Gründe anhand einer Überschrift erkannt. Bei '+num(db.sections.partial||0)+' weiteren Texten beginnt der Auszug beispielsweise bei den Vorlagefragen. Bei '+num(db.sections.unsegmented||0)+' Texten konnte der Beginn nicht zuverlässig erkannt werden. Diese können auch Sachverhalt und Parteivorbringen enthalten. '+num(db.sections.missing||0)+' Texte fehlen, '+num(db.sections.short||0)+' sind zu kurz.</p>':'')+
+    (db.sections?'<h3>Textgrundlage</h3><p>Bei '+num(db.sections.reasons||0)+' Urteilen kennzeichnet eine Überschrift den Beginn der Gründe. Bei '+num(db.sections.partial||0)+' weiteren Texten beginnt der Auszug beispielsweise mit den Vorlagefragen. Bei '+num(db.sections.unsegmented||0)+' Urteilen war der Beginn nicht zuverlässig erkennbar. Diese Texte können auch Sachverhalt und Parteivorbringen enthalten. Bei '+num(db.sections.operative||0)+' Urteilen ist der Tenor vorhanden, die Gründe sind nicht eindeutig erkennbar. Auch diese Urteile fließen in die Textanalyse ein.</p><p>Für '+num(db.sections.missing||0)+' Urteile fehlt der deutsche Text. Bei '+num(db.sections.reference||0)+' weiteren Einträgen liegt nur ein Verweis ohne Urteilstext vor. Es gilt keine Mindestlänge für einen Urteilstext.</p><p>Suche und Auswertung behandeln „ß“, „ẞ“ und „ss“ gleich. Die Belege zeigen die Originalschreibweise.</p>':'')+
     '<h3>Wie lese ich die Zeitreihen?</h3><p>Bei Themen und Formulierungen teilen wir die Zahl der Urteile mit einem Treffer durch die Zahl der auswertbaren Texte in der Gruppe. Bei CURIA-Rechtsgebieten ist die Bezugsgröße die Zahl der Urteile mit mindestens einer Rechtsgebietsangabe. Das letzte Quartal kann unvollständig sein. Nur abgeschlossene Quartale gehen in die Signalprüfung ein. Zeiträume ohne auswertbare Texte bleiben leer. Die Reihen für beide Gerichte sind getrennt. Bei einem Rechtsgebietsfilter wird die Auswahl auf die dafür berechneten Reihen beschränkt.</p>'+
     '<h3>Wie entstehen die Hinweise?</h3><p>PELT sucht anhand der binomialen Log-Likelihood nach Veränderungen. Wir verlangen mindestens vier Quartale und 30 Beobachtungen je Seite. Bei weniger als 80 % Abdeckung unterbrechen wir die betrachtete Zeitreihe. Der exakte Fisher-Test wird für die Bruchpunktsuche nach Bonferroni und über die Reihen nach Benjamini und Hochberg korrigiert. Wir zeigen Strukturbrüche bis q = 0,05, deren Zeitpunkt in mindestens 80 von 100 parametrischen Bootstrap-Wiederholungen um höchstens zwei Quartale abweicht. Frühe Signale vergleichen die letzten vier mit den vorherigen zwölf abgeschlossenen Quartalen bei q ≤ 0,10, ohne Stabilitätstest. Pp. steht für Prozentpunkte.</p>'+
     (db.model?'<h3>Themenmodell</h3><p>'+esc(db.model)+'</p>':'')+
-    '<h3>Grenzen der Interpretation</h3><p>Fehlende Texte, nachträgliche Ergänzungen und veränderte Fallzahlen beeinflussen die Zeitreihen. Die Ausschnitte dienen der Orientierung. Prüfe die Argumentation im vollständigen Urteil auf LawDB. Der Monatsbericht ist eine Momentaufnahme. Der Zeitpunkt eines Signals gibt den Zeitraum der Veränderung an.</p>';
+    '<h3>Grenzen der Interpretation</h3><p>Fehlende Texte, nachträgliche Ergänzungen und veränderte Fallzahlen beeinflussen die Zeitreihen. Die Ausschnitte dienen der Orientierung. Prüfe die Argumentation im vollständigen Urteil auf LawDB. Der Zeitpunkt eines Signals gibt den Zeitraum der Veränderung an.</p>';
 }
 function render() {
-  state=Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+  const filters=new URLSearchParams(location.hash.slice(1));
+  const keys=['page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto'];
+  state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
   document.title=title+' · LawDB Discovery';
   $('nav').innerHTML=Object.entries(pages).map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
   if(!db) return;
   $('intro').innerHTML='<span class="tag">Datenstand '+esc(db.asof)+'</span><h1>'+heading+'</h1><p>'+description+'</p>';
-  const corpus=state.page==='korpus';
-  $('controls').hidden=$('grid').hidden=corpus;
+  const corpus=state.page==='korpus', annual=state.page==='jahre';
+  $('controls').hidden=$('grid').hidden=corpus||annual;
   $('method').hidden=!corpus;
+  $('jahre').hidden=!annual;
   atlas();
   if(corpus) return method();
+  if(annual) return renderYears(db,state,change);
+  const changes=['bericht','brueche'].includes(state.page);
+  $('signalControls').hidden=!changes;
+  if(changes){
+    const years=[...new Set(db.quarters.map(q=>q.slice(0,4)))].reverse();
+    $('from').innerHTML='<option value="">Alle Jahre</option>'+years.map(y=>'<option>'+esc(y)+'</option>').join('');
+    for(const id of ['kind','direction','from']) $(id).value=state[id]||'';
+  }
   $('court').value=state.court||'';
-  $('search').value=state.q||'';
+  if($('search').value!==(state.q||'')) $('search').value=state.q||'';
   const pool=db.series.filter(r=>(!state.court||r.court===state.court) && (
-    state.page==='themen'?r.type!=='Formulierung':state.page==='sprache'?r.type==='Formulierung':last(r)));
+    state.page==='themen'?r.type!=='Formulierung':state.page==='sprache'?r.type==='Formulierung':
+    r.signals.some(s=>state.page==='bericht'||s.kind==='break')));
   const subjects=[...new Set(pool.map(r=>r.subject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'de'));
   $('subject').innerHTML='<option value="">Gesamtkorpus</option>'+subjects.map(s=>'<option>'+esc(s)+'</option>').join('');
   $('subject').value=state.subject||'';
-  rows=pool.filter(r=>(r.subject||'')===(state.subject||'')&&r.label.toLowerCase().includes((state.q||'').toLowerCase().trim()));
-  const changes=['bericht','brueche'].includes(state.page);
+  const query=searchText(state.q);
+  rows=pool.filter(r=>(r.subject||'')===(state.subject||'') && searchText(r.label).includes(query)
+    && (!changes||((!state.kind||r.type===state.kind)&&last(r))));
   rows.sort((a,b)=>changes?last(b).index-last(a).index||Math.abs(delta(last(b)))-Math.abs(delta(last(a))):b.stats[2]-a.stats[2]);
   selected=rows.find(r=>r.key===state.key)||rows[0];
-  $('count').textContent=num(rows.length)+' Zeitreihen · '+(changes?'Nach Zeitpunkt':'Nach Trefferzahl');
+  $('count').textContent=num(rows.length)+(rows.length===1?' Zeitreihe · ':' Zeitreihen · ')+(changes?'Nach Zeitpunkt':'Nach Trefferzahl');
   $('list').innerHTML=rows.map((r,i)=>{
     const s=last(r);
     return '<button class="item" data-i="'+i+'" aria-pressed="'+(r===selected)+'"><span class="tag">'+esc(r.court)+' · '+esc(r.type)+'</span><strong>'+esc(r.label)+'</strong><small>'+(s?esc(db.quarters[s.index])+' · '+(s.kind==='break'?'Bruch':'Frühes Signal')+' · <span class="delta">'+diff(s)+'</span>':num(r.stats[2])+' Urteile')+'</small></button>';
@@ -133,7 +162,6 @@ function detail() {
   const [n,a,b]=r.stats;
   const metadata=r.type==='Rechtsgebiet';
   $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><button id="csv">CSV ↓</button></div><h2>'+esc(r.label)+'</h2>'+
-    (r.type==='Textformat'?'<p>Diese Gruppe enthält typische Kopfzeilen oder zusammengezogene Wörter älterer Dokumente. Änderungen der Textaufbereitung können hier einen Bruch auslösen.</p>':'')+
     '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
     '<div id="chart">'+chart(r)+'</div>'+
     signals(r).map(s=>{
@@ -164,15 +192,17 @@ $('list').onclick=e=>{
   if(window.innerWidth<=800) $('detail').scrollIntoView({block:'start'});
 };
 $('court').onchange=e=>change({court:e.target.value,key:'',subject:''});
-$('subject').onchange=e=>change({subject:e.target.value,key:''});
+$('subject').onchange=e=>change({subject:e.target.value,key:'',kind:state.kind==='Rechtsgebiet'?'':state.kind});
+for(const id of ['kind','direction','from']){
+  $(id).onchange=e=>change({[id]:e.target.value,key:'',subject:id==='kind'&&e.target.value==='Rechtsgebiet'?'':state.subject});
+}
 $('search').oninput=e=>change({q:e.target.value,key:''});
-$('clear').onclick=()=>change({topic:'',court:'',subject:'',q:'',key:''});
-$('month').onchange=e=>{location.hash=path({month:e.target.value,key:'',subject:''})};
+$('clear').onclick=()=>change({topic:'',court:'',subject:'',q:'',key:'',kind:'',direction:'',from:''});
 window.addEventListener('resize',()=>{if(selected&&$('chart')) $('chart').innerHTML=chart(selected)});
-async function get(file){
-  if(file!=='archive' && typeof DecompressionStream!=='undefined'){
+async function getLatest(){
+  if(typeof DecompressionStream!=='undefined'){
     try{
-      const gz=await fetch('data/'+file+'.json.gz',{cache:'no-cache'});
+      const gz=await fetch('data/latest.json.gz',{cache:'no-cache'});
       if(gz.ok) {
         const blob=await gz.blob();
         const stream=new Uint8Array(await blob.slice(0,2).arrayBuffer())[0]===31 ?
@@ -181,60 +211,43 @@ async function get(file){
       }
     }catch{ /* Load the plain JSON if compression is unavailable. */ }
   }
-  const response=await fetch('data/'+file+'.json',{cache:'no-cache'});
+  const response=await fetch('data/latest.json',{cache:'no-cache'});
   if(!response.ok) throw new Error(response.status);
   return response.json();
 }
-const validMonth=s=>/^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 async function load(){
-  const id=++revision;
-  const month=new URLSearchParams(location.hash.slice(1)).get('month');
-  const file=validMonth(month)?month:'latest';
-  if(db?.file===file) return render();
-  db=null;selected=null;
   $('content').hidden=true;
   $('status').hidden=false;
   $('status').textContent='Daten werden geladen …';
   render();
   try {
-    const data=await get(file);
-    if(id!==revision)return;
-    data.file=file;
-    const isFormat=t=>/\b(juridique|avis|rechtssachec|nungnr|derkanzlera|sindnichterstattungsfähig)\b/i.test(t);
+    const data=await getLatest();
     data.series.forEach(r=>{
       r.stats=sum(r.quarters);
       r.signals??=[];
-      if(r.type==='Thema' && isFormat(r.label))r.type='Textformat';
     });
-    for(const point of data.map||[]) if(isFormat(point[6]))point[6]='Textformat · '+point[6];
     db=data;
-    $('month').value=file;
     $('content').hidden=false;
     render();
     $('status').hidden=true;
   }catch(error){
-    if(id!==revision)return;
     db=null;
     $('content').hidden=true;
-    $('status').innerHTML='Für diese Ausgabe sind derzeit keine Daten abrufbar. <a href="./">Aktuelle Ausgabe laden</a>';
+    $('status').innerHTML='Derzeit sind keine Daten abrufbar. <a href="">Erneut laden</a>';
     console.error(error);
   }
 }
-get('archive').then(months=>{
-  months.filter(validMonth).sort().reverse().forEach(m=>$('month').add(new Option(m,m)));
-  $('month').value=db?.file||'latest';
-}).catch(()=>{$('month').disabled=true});
-window.addEventListener('hashchange',load);
+window.addEventListener('hashchange',render);
 load();
 
 function atlas(){
   const visible=state.page==='themen' && db.map?.length;
   $('atlas').hidden=!visible;
   if(!visible) return;
-  const query=(state.q||'').trim().toLowerCase();
+  const query=searchText(state.q);
   const matches=db.map.filter(([,,court,,,,label,subjects])=>
     (!state.court||state.court===court) && (!state.subject||subjects.includes(state.subject)) &&
-    (!query||[label,...subjects].some(t=>t.toLowerCase().includes(query))));
+    (!query||[label,...subjects].some(t=>searchText(t).includes(query))));
   const options=[...new Set(matches.map(p=>p[6]))].sort((a,b)=>a.localeCompare(b,'de'));
   const select=$('mapTopic');
   select.innerHTML='<option value="">Alle Themen</option>'+options.map(t=>'<option>'+esc(t)+'</option>').join('');

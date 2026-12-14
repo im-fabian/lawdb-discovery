@@ -10,18 +10,22 @@ py="$D/venv/bin/python"
 exec 9>"$D/job.lock"
 flock -n 9 || { echo "Discovery läuft bereits." >&2; exit 75; }
 export TZ=Europe/Berlin
-through=$(date -d "$(date +%Y-%m-01) -1 day" +%F)
-month=${through%-*}
+through=$(date -d yesterday +%F)
 mkdir -p "$D"/{logs,data,models,cache}
-exec > >(tee -a "$D/logs/$month.log") 2>&1
-trap 'echo "$(date -Is) Status: $?"' EXIT
-echo "$(date -Is) Monatslauf bis $through"
+# Reuse one log and a private workspace. A killed process may leave a
+# partial workspace, so clear only this job's previous scratch path under lock.
+exec > >(tee "$D/logs/latest.log") 2>&1
+work="$D/data/current-run"
+rm -rf -- "$work"
+mkdir -m 700 "$work"
+trap 'rc=$?; rm -rf -- "$work"; echo "$(date -Is) Status: $rc ($SECONDS s)"' EXIT
+echo "$(date -Is) Vollanalyse bis $through"
 export XDG_CACHE_HOME="$D/cache" HF_HOME="$D/cache/huggingface"
 export NUMBA_CACHE_DIR="$D/cache/numba" MPLCONFIGDIR="$D/cache/matplotlib"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=2
 export TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1
-corpus="$D/data/corpus.parquet"
-topics="$D/data/topics.json"
+corpus="$work/corpus.parquet"
+topics="$work/topics.json"
 args=()
 if [[ ${DISCOVERY_SEMANTIC:-0} == 1 ]]; then args+=(--semantic); fi
 "$py" -m discovery.export --output "$corpus" --through "$through"

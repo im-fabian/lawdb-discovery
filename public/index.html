@@ -6,6 +6,7 @@
   <meta name="description" content="Themen, Formulierungen und statistische Strukturbrüche in deutschsprachigen Urteilen des EuGH und EuG erkunden.">
   <title>Discovery · LawDB</title>
   <link rel="stylesheet" href="discovery.css">
+  <script defer src="jahre.js"></script>
   <script defer src="discovery.js"></script>
 </head>
 <body>
@@ -14,7 +15,6 @@
     <a class="brand" href="./" aria-label="LawDB Discovery Startseite"><svg width="38" height="36" viewBox="0 0 38 36" aria-hidden="true">
       <path d="M2 28L12 19L20 22L35 4M2 20L12 11L20 14L29 3M10 29L20 32L36 13" fill="none" stroke="currentColor" stroke-width="3"/>
     </svg>LawDB <i>Discovery</i></a>
-    <label class="edition">Ausgabe <select id="month"><option value="latest">Aktuell</option></select></label>
   </div>
   <nav class="wrap" aria-label="Bereiche" id="nav"></nav>
 </header>
@@ -26,6 +26,11 @@
       <label>Gericht<select id="court"><option value="">Beide Gerichte</option><option>EuGH</option><option>EuG</option></select></label>
       <label>Rechtsgebiet<select id="subject"></select></label>
       <label>Suche<input id="search" type="search" placeholder="Begriff oder Wortfolge …" maxlength="120"></label>
+      <div id="signalControls" hidden>
+        <label>Art der Zeitreihe<select id="kind"><option value="">Alle Arten</option><option value="Thema">Themen</option><option value="Rechtsgebiet">Rechtsgebiete</option><option value="Formulierung">Formulierungen</option></select></label>
+        <label>Richtung<select id="direction"><option value="">Beide Richtungen</option><option value="up">Zunahme</option><option value="down">Abnahme</option></select></label>
+        <label>Signal ab Jahr<select id="from"></select></label>
+      </div>
       <button id="clear" type="button">Zurücksetzen</button>
     </div>
     <section id="atlas" hidden aria-label="Themenlandkarte">
@@ -39,10 +44,11 @@
       <section id="collection"><div id="count" role="status"></div><div id="list"></div></section>
       <article id="detail"></article>
     </div>
+    <div id="jahre" hidden></div>
     <div id="method"></div>
   </section>
   <noscript>Für den interaktiven Explorer wird JavaScript benötigt.</noscript>
 </main>
-<footer class="wrap"><a href="https://lawdb.eu/">LawDB.eu ↗</a><span>Europäische Rechtsprechung · Explorative Textanalyse</span></footer>
+<footer class="wrap"><a href="https://lawdb.eu/">LawDB.eu ↗</a><span>Europäische Rechtsprechung · Explorative Textanalyse</span><div class="row"><a href="https://lawdb.eu/impressum">Impressum</a><a href="https://lawdb.eu/datenschutz">Datenschutzerklärung</a></div></footer>
 </body>
 </html>
