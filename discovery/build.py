@@ -12,6 +12,7 @@ import re
 import duckdb
 import pyarrow.parquet as pq
 from .signals import detect
+from .topics import keep_labels
 
 WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 COURTS = ("EuGH", "EuG")
@@ -97,7 +98,7 @@ def analyze(path, topics, asof):
     for court in COURTS:
         coverage[court, '']
     for i, court, day, ecli, number, subjects, url, section, available in rows:
-        assigned = topics['topics'].get(str(i)) or []
+        assigned = keep_labels(topics["topics"].get(str(i)) or [])
         year = int(day[:4]) - first//4
         annual[court]['Gesamt'][year] += 1
         for kind, values in ((SUBJECT, subjects), (TOPIC, assigned)):
@@ -127,7 +128,7 @@ def analyze(path, topics, asof):
     for i, text in texts(path):
         for phrase, _ in occurrences(text, prefixes):
             hits[PHRASE, phrase].add(i)
-        for label in topics['topics'].get(str(i)) or []:
+        for label in keep_labels(topics["topics"].get(str(i)) or []):
             hits[TOPIC, label].add(i)
     series, members = [], {}
 

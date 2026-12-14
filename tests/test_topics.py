@@ -21,6 +21,8 @@ class TopicTests(unittest.TestCase):
             "vertrag · luxemburg · regierung", "juridique · avis · important",
             "rechtssachec · vorlage · wettbewerb", "Regierung · Luxemburg · Vertrages",
             "keine · hatte · könne", "avis · important · gericht",
+            "luxemburg · nachanhörungderschlussanträgedesgeneralanwalts · erstekammer",
+            "vertrag · vertreten · gerichtshofes", "älteren · relative · identischen",
         ]), [])
         valid = "vertrag · regierung · doppelbesteuerung"
         self.assertEqual(keep_labels(["frage · ersten · dritten", valid]), [valid])

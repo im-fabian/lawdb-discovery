@@ -34,9 +34,9 @@ ausgangsverfahren angefochtenen vorliegenden entscheidung klägerin kläger stre
 
 _ARTIFACT = re.compile(
     r"(?:[a-zäöü]*nungnr|derkanzler[a-z]*|rechtssachen?[ctf]|"
-    r"nachanhörung[a-z]*|aufgrundderprozessakten|dergerichtshof[a-z]*|eurlex|nbsp|ampnbsp|cellar|doclang|docid|celex)"
+    r"nachanhörung[a-zäöü]*|erstekammer|aufgrundderprozessakten|dergerichtshof[a-z]*|eurlex|nbsp|ampnbsp|cellar|doclang|docid|celex)"
 )
-_GENERIC = set("""oben jahr vorbringen zurückzuweisen vorlegende auszulegen sinne nachzukommen verwaltungsvorschriften habe hätte hatten hatte hätten habe werde wäre seien könne könnten
+_GENERIC = set("""älteren relative identischen vertreten gerichtshofes oben jahr vorbringen zurückzuweisen vorlegende auszulegen sinne nachzukommen verwaltungsvorschriften habe hätte hatten hatte hätten habe werde wäre seien könne könnten
     müsse müssten dürfe würde wurden könne falle fall fälle fällen keine kein keiner
     keinen einem immer dabei daher dann erst falls frage fragen vorlagefragen erste
     ersten zweite zweiten dritte dritten damals dieser bereits vorabentscheidung
@@ -59,7 +59,7 @@ def keep_labels(labels):
             continue
         if len(words & _FORMAL) >= 2 and ("luxemburg" in words or words <= _FORMAL):
             continue
-        if sum(w in _GENERIC or len(w) < 3 or w.isdigit() for w in tokens) >= 2:
+        if len(tokens) > 1 and sum(w in _GENERIC or len(w) < 3 or w.isdigit() for w in tokens) >= 2:
             continue
         result.append(label)
     return result
