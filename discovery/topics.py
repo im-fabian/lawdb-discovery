@@ -13,7 +13,7 @@ import tempfile
 import numpy as np
 import pyarrow.parquet as pq
 
-VERSION = "v2"
+VERSION = "v3"
 ENCODER = "intfloat/multilingual-e5-base"
 
 
@@ -34,9 +34,9 @@ ausgangsverfahren angefochtenen vorliegenden entscheidung klägerin kläger stre
 
 _ARTIFACT = re.compile(
     r"(?:[a-zäöü]*nungnr|derkanzler[a-z]*|rechtssachen?[ctf]|"
-    r"dergerichtshof[a-z]*|eurlex|nbsp|ampnbsp|cellar|doclang|docid|celex)"
+    r"nachanhörung[a-z]*|aufgrundderprozessakten|dergerichtshof[a-z]*|eurlex|nbsp|ampnbsp|cellar|doclang|docid|celex)"
 )
-_GENERIC = set("""habe hätte hatten hatte hätten habe werde wäre seien könne könnten
+_GENERIC = set("""oben jahr vorbringen zurückzuweisen vorlegende auszulegen sinne nachzukommen verwaltungsvorschriften habe hätte hatten hatte hätten habe werde wäre seien könne könnten
     müsse müssten dürfe würde wurden könne falle fall fälle fällen keine kein keiner
     keinen einem immer dabei daher dann erst falls frage fragen vorlagefragen erste
     ersten zweite zweiten dritte dritten damals dieser bereits vorabentscheidung
@@ -108,7 +108,7 @@ def project(ids, matrix):
 def nmf(source, folder, points=None):
     import joblib
     import sklearn
-    from sklearn.decomposition import MiniBatchNMF
+    from sklearn.decomposition import NMF
     from threadpoolctl import threadpool_limits
     path = folder / f"nmf-{VERSION}-{sklearn.__version__}.joblib"
     assignments = {}
@@ -126,8 +126,8 @@ def nmf(source, folder, points=None):
                 if "vocabulary" in str(exc) or "no terms" in str(exc):
                     return {}
                 raise
-            model = MiniBatchNMF(n_components=min(36, *x.shape), batch_size=128,
-                                 init="nndsvda", random_state=42, max_iter=40)
+            model = NMF(n_components=min(36, *x.shape),
+                                 init="nndsvda", random_state=42, max_iter=350)
             model.fit(x)
             words = tfidf.get_feature_names_out()
             labels = [" · ".join(words[part.argsort()[::-1][:3]].tolist())
