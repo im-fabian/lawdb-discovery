@@ -108,3 +108,35 @@ nav.wrap a{padding:8px 0}
 #yearGraph g:hover,#yearGraph g:focus{opacity:.72;cursor:crosshair}
 #yearValue{font-weight:600;color:var(--teal);margin:12px 0}
 #jahre .note{color:var(--quiet);margin-bottom:24px}
+.quarterBar{display:grid;grid-template-columns:44px 1fr 44px;gap:6px;align-items:center;margin-top:20px;padding:8px;background:var(--sea);border-radius:6px}
+.quarterBar button{width:44px;height:44px;min-height:44px;font-size:20px;padding:0;line-height:1}
+.quarterBar button:disabled{opacity:.45;cursor:default}
+#quarterReading{text-align:center;line-height:1.35}
+#quarterReading b{color:var(--teal);margin-left:6px;white-space:nowrap}
+#quarterReading strong{white-space:nowrap}
+#quarterReading span{display:block;font-size:13px}
+#quarterSlider{cursor:crosshair;touch-action:pan-y pinch-zoom;user-select:none}
+#quarterSlider .chart{margin-top:0;pointer-events:none}
+#quarterGuide{color:#142b42}
+.yearSwitch,.lineTools,.yearStep,.yrItem{display:flex;align-items:center;gap:8px}
+.yearSwitch{margin:20px 0 0;flex-wrap:wrap}
+.yearSwitch button[aria-pressed=true]{background:var(--teal);color:white;border-color:var(--teal)}
+.yearPicker{padding:12px 16px;border:1px solid var(--rule);border-radius:6px;background:white}
+.yearPicker details{margin:0}
+.yearPicker summary{color:var(--teal);padding:6px 0}
+.lineTools{margin:12px 0;align-items:end;flex-wrap:wrap}
+.lineTools label{flex:1;min-width:155px}
+#lineList{max-height:250px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(265px,100%),1fr));gap:0 16px}
+#lineList label{min-height:50px;display:flex;gap:10px;align-items:center;cursor:pointer;border-top:1px solid var(--rule);padding:5px;letter-spacing:0;font-size:14px;overflow-wrap:anywhere}
+#lineList input{accent-color:var(--teal);width:18px;height:18px;min-height:18px;flex-shrink:0}
+#lineList small,.yrItem small{display:block;font:400 12px system-ui;color:var(--quiet)}
+#yearGraph{touch-action:pan-y pinch-zoom;cursor:crosshair;user-select:none}
+.yearStep{justify-content:space-between;border-bottom:1px solid var(--rule);padding:8px 0}
+.yearStep button,.yrItem button{font-size:20px;padding:5px;min-width:44px;min-height:44px}
+.yearStep button:disabled{opacity:.4;cursor:default}
+#yearValue{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:8px 16px;color:var(--ink);font:500 14px system-ui}
+.yrItem i{width:16px;height:4px;flex:none}
+.yrItem span{flex:1;overflow-wrap:anywhere}
+.yrItem b{text-align:right;max-width:38%}
+.yrItem button{border:0;background:none;color:var(--quiet)}
+.yrItem button:hover{background:var(--sea)}

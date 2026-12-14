@@ -21,7 +21,7 @@ const path = options => {
   const p=new URLSearchParams();
   const params={...state,...options};
   if(params.page!=='jahre'){
-    for(const key of ['ykind','ylabel','ycourt','yfrom','yto']) delete params[key];
+    for(const key of ['ykind','ylabel','ycourt','yfrom','yto','ylines','yscale']) delete params[key];
   }
   if(!['bericht','brueche'].includes(params.page)){
     for(const key of ['kind','direction','from']) delete params[key];
@@ -71,7 +71,7 @@ function method() {
 }
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
-  const keys=['page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto'];
+  const keys=['page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
@@ -116,36 +116,94 @@ function render() {
   if(active) $('list').scrollTop=active.getBoundingClientRect().top-$('list').getBoundingClientRect().top-60;
   detail();
 }
+let quarterResize;
 function chart(r) {
+  const host=$('chart');
+
   const data=r.quarters, start=data.findIndex(([n])=>n>0);
-  if(start<0) return '';
-  const w=window.innerWidth<600?350:680, h=216;
+  if(start<0) return;
+  const end=data.length-1;
+  let index=Math.max(start,Math.min(end,last(r)?.index??end));
+  host.innerHTML='<div class="quarterBar">'+
+    '<button type="button" id="prevQuarter" aria-label="Voriges Quartal">←</button>'+
+    '<div id="quarterReading" aria-live="polite" aria-atomic="true"></div>'+
+    '<button type="button" id="nextQuarter" aria-label="Nächstes Quartal">→</button></div>'+
+    '<div id="quarterSlider" tabindex="0" role="slider" aria-label="Quartal auswählen" aria-valuemin="'+start+'" aria-valuemax="'+end+'"></div>'+
+    '<small class="legend">Anteil je Quartal · Gestrichelt: Signal · Beige: unter 80 % Abdeckung</small>';
+  const slider=$('quarterSlider');
+  let w=0,step=0;
+  const h=216, x=i=>52+step*(i-start+.5);
   const peak=Math.min(100,Math.max(1,Math.ceil(Math.max(...data.map(([,a,b])=>a?100*b/a:0)))));
-  const step=(w-68)/(data.length-start), x=i=>52+step*(i-start+.5);
   const y=v=>h-190*v/peak;
-  const svg=['<svg role="img" aria-label="Anteil der Urteile mit Treffer pro Quartal" class="chart" viewBox="0 0 '+w+' 248">'];
-  for(let i=0;i<=4;i++){
-    const v=peak*i/4;
-    svg.push('<path d="M52 '+y(v)+'H'+(w-16)+'" stroke="#d4dad7"/><text x="46" text-anchor="end" y="'+(y(v)+4)+'">'+decimal(v)+' %</text>');
-  }
-  let line='',connected=false;
-  const interval=Math.max(1,Math.ceil((data.length-start)/(w<400?4:8)/4));
-  data.forEach(([n,a,b],i)=>{
-    if(i<start) return;
-    if((i-start)%(interval*4)===0&&x(i)<w-18) svg.push('<text x="'+x(i)+'" y="237" text-anchor="middle">'+esc(db.quarters[i].slice(0,4))+'</text>');
-    if(n&&a/n<.8) svg.push('<rect x="'+(x(i)-step/2)+'" y="26" width="'+step+'" height="190" fill="#f9e5cf"/>');
-    if(a) {
-      line+=(connected?'L':'M')+x(i)+' '+y(100*b/a);
-      svg.push('<circle cx="'+x(i)+'" cy="'+y(100*b/a)+'" r="1.8" fill="#006b60"/>');
+  function paint(){
+    const width=Math.max(270,Math.round(host.clientWidth));
+    if(width===w)return;
+    w=width;
+    step=(w-68)/(data.length-start);
+    const svg=['<svg aria-hidden="true" class="chart" viewBox="0 0 '+w+' 248">'];
+    for(let i=0;i<=4;i++){
+      const v=peak*i/4;
+      svg.push('<path d="M52 '+y(v)+'H'+(w-16)+'" stroke="#d4dad7"/><text x="46" text-anchor="end" y="'+(y(v)+4)+'">'+decimal(v)+' %</text>');
     }
-    connected=!!a;
-  });
-  svg.push('<path d="'+line+'" fill="none" stroke="#006b60" stroke-width="1.7"/>');
-  for(const s of signals(r)) svg.push('<path d="M'+x(s.index)+' 22V216" stroke="#a74320" stroke-width="2" stroke-dasharray="4 3"/>');
-  data.forEach(([,a,b],i)=>{
-    if(i>=start)svg.push('<rect x="'+(x(i)-step/2)+'" y="20" width="'+step+'" height="200" fill="transparent"><title>'+esc(db.quarters[i])+' · '+b+' / '+a+' · '+pct(b,a)+'</title></rect>');
-  });
-  return svg.join('')+'</svg><small class="legend">Anteil je Quartal · Gestrichelt: Signal · Beige: unter 80 % Abdeckung</small>';
+    let line='',connected=false;
+    const interval=Math.max(1,Math.ceil((data.length-start)/Math.max(3,Math.floor((w-68)/64))/4));
+    data.forEach(([n,a,b],i)=>{
+      if(i<start) return;
+      if((i-start)%(interval*4)===0&&x(i)<w-18) svg.push('<text x="'+x(i)+'" y="237" text-anchor="middle">'+esc(db.quarters[i].slice(0,4))+'</text>');
+      if(n&&a/n<.8) svg.push('<rect x="'+(x(i)-step/2)+'" y="26" width="'+step+'" height="190" fill="#f9e5cf"/>');
+      if(a) {
+        line+=(connected?'L':'M')+x(i)+' '+y(100*b/a);
+        svg.push('<circle cx="'+x(i)+'" cy="'+y(100*b/a)+'" r="1.8" fill="#006b60"/>');
+      }
+      connected=!!a;
+    });
+    svg.push('<path d="'+line+'" fill="none" stroke="#006b60" stroke-width="1.7"/>');
+    for(const s of signals(r)) svg.push('<path d="M'+x(s.index)+' 22V216" stroke="#a74320" stroke-width="2" stroke-dasharray="4 3"/>');
+    slider.innerHTML=svg.join('')+
+      '<g id="quarterGuide"><path d="M0 20V222" stroke="currentColor" stroke-width="2"/>'+
+      '<circle id="quarterPoint" r="6" stroke="white" stroke-width="2.5" fill="currentColor"/></g></svg>';
+    select(index);
+  }
+  function select(next){
+    index=Math.min(end,Math.max(start,next));
+    const [,a,b]=data[index];
+    const period=db.quarters[index], fraction=pct(b,a);
+    const counts=a?num(b)+' von '+num(a)+(a===1?' Urteil':' Urteilen'):'Keine auswertbaren Urteile';
+    $('quarterGuide').setAttribute('transform','translate('+x(index)+' 0)');
+    $('quarterPoint').setAttribute('cy',a?y(100*b/a):0);
+    $('quarterPoint').setAttribute('visibility',a?'visible':'hidden');
+    $('quarterReading').innerHTML='<strong>'+esc(period)+'</strong> <b>'+fraction+'</b><span>'+counts+'</span>';
+    slider.setAttribute('aria-valuenow',index);
+    slider.setAttribute('aria-valuetext',period+' · '+counts+(a?' · '+fraction:''));
+    $('prevQuarter').disabled=index===start;
+    $('nextQuarter').disabled=index===end;
+  }
+  function atPointer(event){
+    const bounds=slider.getBoundingClientRect();
+    if(!bounds.width) return;
+    const position=(event.clientX-bounds.left)*w/bounds.width;
+    const next=Math.max(start,Math.min(end,start+Math.floor((position-52)/step)));
+    if(next!==index) select(next);
+  }
+  slider.onpointerdown=event=>{
+    if(event.isPrimary===false) return;
+    if(event.pointerType==='touch') slider.setPointerCapture(event.pointerId);
+    atPointer(event);
+  };
+  slider.onpointermove=event=>{
+    if(event.isPrimary!==false) atPointer(event);
+  };
+  slider.onkeydown=event=>{
+    const moves={ArrowLeft:index-1,ArrowDown:index-1,ArrowRight:index+1,ArrowUp:index+1,
+      PageUp:index+4,PageDown:index-4,Home:start,End:end};
+    if(!Object.hasOwn(moves,event.key))return;
+    event.preventDefault();
+    select(moves[event.key]);
+  };
+  $('prevQuarter').onclick=()=>select(index-1);
+  $('nextQuarter').onclick=()=>select(index+1);
+  quarterResize=paint;
+  paint();
 }
 function example(e) {
   const label=esc(e.case_number||e.ecli||e.date);
@@ -154,6 +212,7 @@ function example(e) {
 }
 const headers=['Quartal','Gesamt','Bezugsgröße','Treffer','Anteil'];
 function detail() {
+  quarterResize=null;
   const r=selected;
   if(!r) {
     $('detail').innerHTML='<h2>Keine passenden Reihen</h2><p>Ändere die Filter oder wähle einen anderen Bereich. Bei kleinen Fallzahlen können statistische Hinweise fehlen.</p>';
@@ -163,7 +222,7 @@ function detail() {
   const metadata=r.type==='Rechtsgebiet';
   $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><button id="csv">CSV ↓</button></div><h2>'+esc(r.label)+'</h2>'+
     '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
-    '<div id="chart">'+chart(r)+'</div>'+
+    '<div id="chart"></div>'+
     signals(r).map(s=>{
       const [h1,n1]=s.before,[h2,n2]=s.after;
       return '<div class="signal"><b>'+(s.kind==='break'?'Strukturbruch':'Frühes Signal')+' · '+esc(db.quarters[s.index])+' · '+diff(s)+'</b><p>'+esc(db.quarters[s.start])+' – '+esc(db.quarters[s.index-1])+' im Vergleich zu '+esc(db.quarters[s.index])+' – '+esc(db.quarters[s.end-1])+'</p><p>'+pct(h1,n1)+' ('+h1+'/'+n1+') → '+pct(h2,n2)+' ('+h2+'/'+n2+')</p><small>q '+(s.q<.001?'&lt; 0,001':s.q.toFixed(3).replace('.',','))+(s.kind==='break'?' · Stabilität '+pct(s.stability,1):'')+'</small>'+
@@ -171,6 +230,7 @@ function detail() {
     }).join('')+
     '<details><summary>Quartalswerte anzeigen</summary>'+table(headers,r.quarters.map(([n,a,h],i)=>[db.quarters[i],num(n),num(a),num(h),pct(h,a)]).reverse())+'</details>'+
     (r.examples?.length?'<h3>Aus den Urteilen</h3>'+r.examples.map(example).join(''):'');
+  chart(r);
   $('csv').onclick=()=>{
     const csv=[headers.slice(0,4),...r.quarters.map((v,i)=>[db.quarters[i],...v])].map(row=>row.join(';')).join('\r\n');
     const link=document.createElement('a');
@@ -198,7 +258,7 @@ for(const id of ['kind','direction','from']){
 }
 $('search').oninput=e=>change({q:e.target.value,key:''});
 $('clear').onclick=()=>change({topic:'',court:'',subject:'',q:'',key:'',kind:'',direction:'',from:''});
-window.addEventListener('resize',()=>{if(selected&&$('chart')) $('chart').innerHTML=chart(selected)});
+window.addEventListener('resize',()=>{if(!$('grid').hidden) quarterResize?.()});
 async function getLatest(){
   if(typeof DecompressionStream!=='undefined'){
     try{
