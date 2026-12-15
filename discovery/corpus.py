@@ -75,7 +75,7 @@ def embed(db, encoder=encode_batches):
     print('Neue Vektoren',total)
     if not total:
         return
-    # One model instance; cap the input to a few thousand passages per call.
+    # Reload between groups to bound retained tokenizer and allocator memory.
     done=0
     while True:
         rows=db.execute('SELECT p.k,b.text FROM pending p JOIN blocks b ON b.id=p.id LIMIT 4096').fetchall()
@@ -245,6 +245,16 @@ def publish_current(db,folder,out):
     asof=(folder/'asof').read_text().strip()
     if db.execute('SELECT count(DISTINCT json_extract(metadata,"$.court")) FROM docs').fetchone()[0]!=2:
         raise ValueError('Unvollständige Gerichtsabdeckung')
+    seen={str(k) for k, in db.execute('SELECT DISTINCT topic FROM blocks')}
+    assigned={k for k, in db.execute('SELECT DISTINCT child FROM blocks WHERE child IS NOT NULL')}
+    if not seen <= topics.keys() or not seen-{'-1'} or assigned!=children.keys():
+        raise ValueError('Fehlende oder inkonsistente Themen')
+    if db.execute('SELECT 1 FROM blocks WHERE child IS NOT NULL AND '
+                  'child NOT LIKE CAST(topic AS TEXT) || ".%" LIMIT 1').fetchone():
+        raise ValueError('Fehlerhafte Zuordnung eines Unterthemas')
+    if db.execute('SELECT 1 FROM docs d WHERE NOT EXISTS '
+                  '(SELECT 1 FROM blocks WHERE doc=d.id) LIMIT 1').fetchone():
+        raise ValueError('Urteil ohne Textstellen')
     version=publish(documents(db),topics,children,out,asof)
     print('Veröffentlicht',version,asof)
     attach(db,folder.parent/'passages.sqlite')

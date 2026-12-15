@@ -8,9 +8,24 @@ const delta = ({before:[a,b], after:[c,d]}) => (c/d-a/b)*100;
 const diff = s => (delta(s)>0?'+':'') + decimal(delta(s)) + ' Pp.';
 const sum = rows => rows.reduce(([n,a,h],[x,y,z=0])=>[n+x,a+y,h+z],[0,0,0]);
 const searchText = value => String(value??'').trim().toLowerCase().replaceAll('ß','ss');
+const passageKeys=['pCourt','pSubject','pTopic','pSub','pKind','pBreadth','pIssue','pQuery','pDoc','pYear','pHit','pVersion'];
+let showPassages=false;
+function navigation(){
+  $('nav').innerHTML=Object.entries(pages).filter(([k])=>k!=='passagen'||showPassages)
+    .map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
+}
+async function checkPassages(){
+  try{
+    const result=await fetch('data/passages.json',{method:'HEAD',cache:'no-cache'});
+    showPassages=result.ok&&!result.headers.get('content-type')?.includes('text/html');
+  }catch{showPassages=false}
+  if(state)navigation();
+  return showPassages;
+}
 const pages = {
   bericht:['Überblick','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
+  passagen:['Textstellen','Themen in einzelnen Textstellen','Erkunde die Argumentation innerhalb der Urteile. Hier erhält jede analysierte Textstelle eine eigene Zuordnung. Der Bereich „Themen“ zeigt die Einordnung ganzer Urteile.'],
   brueche:['Strukturbrüche','Wendepunkte im Zeitverlauf','Vergleiche Zeiträume vor und nach einem statistischen Bruch. Auch Änderungen des Fallmixes oder der Übersetzungspraxis können eine Verschiebung erklären.'],
   sprache:['Sprache','Wie formulieren die Gerichte?','Verfolge, in wie vielen Urteilen eine Wortfolge vorkommt. Mehrfache Nennungen im selben Urteil zählen einmal.'],
   jahre:['Jahresvergleich','Entwicklung nach Jahren','Vergleiche die Zahl der Urteile von EuGH und EuG insgesamt, nach Rechtsgebiet oder nach automatisch erkanntem Thema.'],
@@ -20,6 +35,9 @@ let db, state, rows=[], selected;
 const path = options => {
   const p=new URLSearchParams();
   const params={...state,...options};
+  if(params.page!=='passagen'){
+    for(const key of passageKeys) delete params[key];
+  }
   if(params.page!=='jahre'){
     for(const key of ['ykind','ylabel','ycourt','yfrom','yto','ylines','yscale']) delete params[key];
   }
@@ -71,19 +89,29 @@ function method() {
 }
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
-  const keys=['page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
+  const keys=[...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
   document.title=title+' · LawDB Discovery';
-  $('nav').innerHTML=Object.entries(pages).map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
-  if(!db) return;
-  $('intro').innerHTML='<span class="tag">Datenstand '+esc(db.asof)+'</span><h1>'+heading+'</h1><p>'+description+'</p>';
+  navigation();
+  const passages=state.page==='passagen';
+  $('passagen').hidden=!passages;
+  if(!db&&!passages){
+    $('content').hidden=true;
+    $('status').hidden=false;
+    return;
+  }
+  $('content').hidden=false;
+  $('status').hidden=true;
+  const stamp=passages?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
+  $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
-  $('controls').hidden=$('grid').hidden=corpus||annual;
+  $('controls').hidden=$('grid').hidden=corpus||annual||passages;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;
   atlas();
+  if(passages) return renderPassages(state);
   if(corpus) return method();
   if(annual) return renderYears(db,state,change);
   const changes=['bericht','brueche'].includes(state.page);
@@ -287,16 +315,19 @@ async function load(){
       r.signals??=[];
     });
     db=data;
+    if(state.page==='passagen') return;
     $('content').hidden=false;
     render();
     $('status').hidden=true;
   }catch(error){
     db=null;
-    $('content').hidden=true;
+    $('content').hidden=state.page!=='passagen';
+    $('status').hidden=state.page==='passagen';
     $('status').innerHTML='Derzeit sind keine Daten abrufbar. <a href="">Erneut laden</a>';
     console.error(error);
   }
 }
+let passageAvailable=checkPassages();
 window.addEventListener('hashchange',render);
 load();
 
