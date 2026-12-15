@@ -34,3 +34,9 @@ unset LAWDB_PASSWORD
 # Only derived public artifacts may be readable by the web server.
 umask 022
 "$py" -m discovery.build "$corpus" "$topics" "${DISCOVERY_PUBLIC:-$PWD/public/data}" "$through"
+
+# Preserve the document series when the independent E5 job needs a retry.
+if [[ ${1:-} == --scheduled ]]; then
+    flock -u 9
+    scripts/passages.sh
+fi
