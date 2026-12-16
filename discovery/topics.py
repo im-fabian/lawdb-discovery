@@ -158,7 +158,8 @@ def _windows(text):
 def cache_embeddings(source, folder):
     import torch
     from sentence_transformers import SentenceTransformer
-    torch.set_num_threads(2)
+    from .resources import detect
+    torch.set_num_threads(detect().cpus)
     encoder = None
     db = sqlite3.connect(folder / "embeddings.sqlite")
     db.execute("CREATE TABLE IF NOT EXISTS vectors (digest BLOB PRIMARY KEY, vec BLOB)")

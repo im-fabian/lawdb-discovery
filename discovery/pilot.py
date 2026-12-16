@@ -119,25 +119,37 @@ def encode(folder, texts):
     np.savez(folder/'vectors.npz', data=vectors, digest=digest(texts))
 
 
-def encode_batches(texts):
+def load_encoder(threads):
+    import os
+    os.environ.update(OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads))
     import torch
+    torch.set_num_threads(threads)
     from sentence_transformers import SentenceTransformer
-    torch.set_num_threads(2)
-    model = SentenceTransformer(ENCODER,device='cpu')
+    return SentenceTransformer(ENCODER, device='cpu')
+
+
+def encode_group(model, texts):
     # Token offsets split long blocks without dropping their final sentences.
-    for start in range(0,len(texts),64):
-        vectors = []
-        windows, owners = [], []
-        for i,s in enumerate(texts[start:start+64]):
-            offsets = model.tokenizer(s,add_special_tokens=False,truncation=False,
-                                      verbose=False,return_offsets_mapping=True)['offset_mapping']
-            for group in np.array_split(np.asarray(offsets),max(1,(len(offsets)+479)//480)):
-                windows.append("passage: "+s[group[0][0]:group[-1][1]])
-                owners.append(i)
-        matrix = model.encode(windows,batch_size=4,normalize_embeddings=True,show_progress_bar=False)
-        for i in range(owners[-1]+1):
-            v = matrix[np.asarray(owners)==i].mean(axis=0)
-            vectors.append(v/max(np.linalg.norm(v),1e-8))
+    vectors = []
+    windows, owners = [], []
+    for i,s in enumerate(texts):
+        offsets = model.tokenizer(s,add_special_tokens=False,truncation=False,
+                                  verbose=False,return_offsets_mapping=True)['offset_mapping']
+        for group in np.array_split(np.asarray(offsets),max(1,(len(offsets)+479)//480)):
+            windows.append("passage: "+s[group[0][0]:group[-1][1]])
+            owners.append(i)
+    matrix = model.encode(windows,batch_size=4,normalize_embeddings=True,show_progress_bar=False)
+    for i in range(owners[-1]+1):
+        v = matrix[np.asarray(owners)==i].mean(axis=0)
+        vectors.append(v/max(np.linalg.norm(v),1e-8))
+    return vectors
+
+
+def encode_batches(texts):
+    from .resources import detect
+    model = load_encoder(detect().cpus)
+    for start in range(0, len(texts), 64):
+        vectors = encode_group(model, texts[start:start+64])
         if start % 320 == 0:
             print(start+len(vectors), '/', len(texts), time.strftime('%T'))
         yield vectors

@@ -14,7 +14,8 @@ import pyarrow.parquet as pq
 
 from .clean import body, canonical_subjects, fold
 from .issues import evidence
-from .pilot import ENCODER, TOKEN, IGNORE, encode_batches, passages, vocabulary
+from .pilot import ENCODER, TOKEN, IGNORE, encode_group, load_encoder, passages, vocabulary
+from .resources import detect
 from .segments import segment
 
 
@@ -68,17 +69,54 @@ def attach(db, cache):
     db.execute('CREATE TABLE IF NOT EXISTS cache.embeddings(k BLOB PRIMARY KEY,vec BLOB)')
 
 
-def embed(db, encoder=encode_batches):
+def _init_worker(plan, slots):
+    global _model
+    with slots.get_lock():
+        index = slots.value
+        slots.value += 1
+    threads = plan.threads + int(index < plan.cpus % plan.workers)
+    _model = load_encoder(threads)
+
+
+def _encode_group(texts):
+    return encode_group(_model, texts)
+
+
+def embed(db, encoder=None):
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+    from contextlib import ExitStack
+    with ExitStack() as pool:
+        previous = executor = None
+        ctx = get_context("spawn")
+
+        def parallel_batches(texts):
+            nonlocal previous, executor
+            plan = detect()
+            if plan != previous:
+                pool.close()
+                print("E5 Ressourcen", plan, flush=True)
+                executor = pool.enter_context(ProcessPoolExecutor(
+                    max_workers=plan.workers, mp_context=ctx,
+                    initializer=_init_worker, initargs=(plan, ctx.Value("i", 0))))
+                previous = plan
+            # Ordered results keep each vector paired with its source hash.
+            yield from executor.map(_encode_group, (texts[i:i+64] for i in range(0,len(texts),64)))
+
+        _embed(db, encoder or parallel_batches)
+
+
+def _embed(db, encoder):
     db.execute('DELETE FROM pending WHERE k IN (SELECT k FROM cache.embeddings)')
     db.commit()
     total=db.execute('SELECT count(*) FROM pending').fetchone()[0]
     print('Neue Vektoren',total)
     if not total:
         return
-    # Reload between groups to bound retained tokenizer and allocator memory.
+    # Re-evaluate the container budget at each 1024-passage boundary.
     done=0
     while True:
-        rows=db.execute('SELECT p.k,b.text FROM pending p JOIN blocks b ON b.id=p.id LIMIT 4096').fetchall()
+        rows=db.execute('SELECT p.k,b.text FROM pending p JOIN blocks b ON b.id=p.id LIMIT 1024').fetchall()
         if not rows:
             break
         keys=iter(k for k,_ in rows)
@@ -88,7 +126,8 @@ def embed(db, encoder=encode_batches):
                 db.executemany('INSERT INTO cache.embeddings VALUES (?,?)',data)
                 db.executemany('DELETE FROM pending WHERE k=?',[(k,) for k,_ in data])
             done+=len(data)
-        print(time.strftime('%F %T'),done,'/',total,flush=True)
+            if done==64 or done%320==0 or done%4096==0 or done==total:
+                print(time.strftime('%F %T'),done,'/',total,flush=True)
         if next(keys,None) is not None:
             raise ValueError('Unvollständige Vektoren')
     if done!=total:
