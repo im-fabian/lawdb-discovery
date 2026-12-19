@@ -2,6 +2,20 @@
 
 Eigenständiger Explorer für deutschsprachige Urteile des EuGH und EuG. LawDB liefert über sechs Tabellen ausschließlich lesend die Quelldaten. Die Website besteht aus statischen Dateien. Sie benötigt weder Datenbankzugang noch einen laufenden Python-Dienst.
 
+## Grafiken für Publikationen
+
+Die Quartalsansicht bietet neben CSV Downloads als SVG und PNG. Beide Dateien enthalten Gericht, Art der Zeitreihe, gegebenenfalls Rechtsgebiet, Titel, Trefferzahl, Bezugsgröße, Gesamtanteil, Quartalsgrafik, Legende, Quelle und Datenstand. Die grüne Quartalsnavigation und der Auswahlzeiger werden nicht exportiert. Die Zeitreihe und die Signalmarkierungen entsprechen der geöffneten Ansicht; fehlende Bezugsgrößen bleiben als Lücken sichtbar.
+
+SVG ist eine eigenständige Vektorgrafik mit 180 mm Breite. PNG wird bei gleicher Druckbreite mit 300 dpi erzeugt (2126 Pixel breit, mit Auflösungsmetadaten). Die Höhe passt sich dem Titel an; beide Formate haben einen weißen Hintergrund.
+
+Die Vorschau liegt unter `/export-demo.html`. Sie verwendet veröffentlichte Daten aus `data/latest.json`. Sind diese nicht verfügbar, zeigt sie ausdrücklich als DEMO gekennzeichnete illustrative Werte, keine empirischen Ergebnisse.
+
+Die Exporttests benötigen Node.js und keine zusätzlichen Pakete:
+
+```sh
+node --test tests/chart-export.test.cjs
+```
+
 ## Betrieb
 
 Das Debian-12-Zielsystem nutzt Python 3.11, pip, venv und flock. Der Git-Checkout liegt in `~/www/htdocs/git`. Ausschließlich `public/` gehört in den Webroot. Das persistente, private Arbeitsverzeichnis ist `~/www/.discovery` (überschreibbar mit `DISCOVERY_HOME`). Es enthält venv, Modellgewichte, Parquet, Konfiguration und Logs. Bei einem Wechsel der Python-Version die venv neu anlegen und die Tests erneut ausführen.

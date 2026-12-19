@@ -140,3 +140,6 @@ nav.wrap a{padding:8px 0}
 .yrItem b{text-align:right;max-width:38%}
 .yrItem button{border:0;background:none;color:var(--quiet)}
 .yrItem button:hover{background:var(--sea)}
+
+.export-actions{display:flex;gap:6px;flex-wrap:wrap}
+.export-actions button:disabled{opacity:.6;cursor:wait}

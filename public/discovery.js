@@ -248,7 +248,7 @@ function detail() {
   }
   const [n,a,b]=r.stats;
   const metadata=r.type==='Rechtsgebiet';
-  $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><button id="csv">CSV ↓</button></div><h2>'+esc(r.label)+'</h2>'+
+  $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><div class="export-actions"><button id="exportSvg" title="Vektorgrafik, 180 mm breit">SVG ↓</button><button id="exportPng" title="180 mm breit, 300 dpi">PNG ↓</button><button id="csv">CSV ↓</button></div></div><p id="exportStatus" class="note" role="status" hidden></p><h2>'+esc(r.label)+'</h2>'+
     '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
     '<div id="chart"></div>'+
     signals(r).map(s=>{
@@ -259,6 +259,16 @@ function detail() {
     '<details><summary>Quartalswerte anzeigen</summary>'+table(headers,r.quarters.map(([n,a,h],i)=>[db.quarters[i],num(n),num(a),num(h),pct(h,a)]).reverse())+'</details>'+
     (r.examples?.length?'<h3>Aus den Urteilen</h3>'+r.examples.map(example).join(''):'');
   chart(r);
+  for(const format of ['svg','png']) {
+    const button=$('export'+(format==='svg'?'Svg':'Png'));
+    button.onclick=async()=>{
+      const status=$('exportStatus');
+      button.disabled=true; status.hidden=false; status.textContent='Grafik wird vorbereitet …';
+      try { await LawDBChartExport.download(r,db,signals(r),format); status.textContent='Download vorbereitet · 180 mm'+(format==='png'?' · 300 dpi':' · Vektorgrafik'); }
+      catch(error) { status.textContent='Export fehlgeschlagen: '+error.message; }
+      finally { button.disabled=false; }
+    };
+  }
   $('csv').onclick=()=>{
     const csv=[headers.slice(0,4),...r.quarters.map((v,i)=>[db.quarters[i],...v])].map(row=>row.join(';')).join('\r\n');
     const link=document.createElement('a');
