@@ -1,5 +1,11 @@
 # LawDB Discovery
 
+## Beteiligungen von Regierungen und Institutionen
+
+Der Bereich „Beteiligungen“ zeigt Urteile mit den meisten erklärenden Regierungen, die Zahl der Urteile je Akteur, Beteiligungen nach amtlichem Rechtsgebiet und je Regierung die Herkunft der Vorlageverfahren. Filter, Bezugsgrößen, CSV-Downloads und wörtliche Belege gehören zu jeder Auswertung. Ein gemeinsames Urteil verbundener Rechtssachen zählt einmal; ausgewertet wird die deutsche Textfassung.
+
+`scripts/observations.sh` aktualisiert den gesamten Urteilsbestand ohne Themenmodell. Der bestehende Monatslauf ruft die Auswertung automatisch auf. Quellkonflikte werden sichtbar ausgeschlossen; fehlende Treffer belegen keine Nichtbeteiligung. Betrieb, Zählweise und Qualitätsgrenzen stehen in [docs/observations.md](docs/observations.md).
+
 Eigenständiger Explorer für deutschsprachige Urteile des EuGH und EuG. LawDB liefert über sechs Tabellen ausschließlich lesend die Quelldaten. Die Website besteht aus statischen Dateien. Sie benötigt weder Datenbankzugang noch einen laufenden Python-Dienst.
 
 ## Grafiken für Publikationen

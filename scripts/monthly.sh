@@ -37,8 +37,21 @@ unset LAWDB_PASSWORD
 umask 022
 "$py" -m discovery.build "$corpus" "$topics" "${DISCOVERY_PUBLIC:-$PWD/public/data}" "$through"
 
+# Observations has its own private stream and shares the job lock.
+flock -u 9
+observations_status=0
+scripts/observations.sh || observations_status=$?
+
 # Preserve the document series when the independent E5 job needs a retry.
+passages_status=0
 if [[ ${1:-} == --scheduled ]]; then
-    flock -u 9
-    scripts/passages.sh
+    scripts/passages.sh || passages_status=$?
 fi
+if (( observations_status != 0 )); then
+    echo "Erklärungsanalyse fehlgeschlagen (Status $observations_status); bisherige Beteiligungsdaten bleiben erhalten." >&2
+fi
+if (( passages_status != 0 )); then
+    echo "Textstellenanalyse fehlgeschlagen (Status $passages_status)." >&2
+fi
+if (( observations_status != 0 )); then exit "$observations_status"; fi
+exit "$passages_status"
