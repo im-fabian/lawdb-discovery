@@ -8,6 +8,7 @@ const delta = ({before:[a,b], after:[c,d]}) => (c/d-a/b)*100;
 const diff = s => (delta(s)>0?'+':'') + decimal(delta(s)) + ' Pp.';
 const sum = rows => rows.reduce(([n,a,h],[x,y,z=0])=>[n+x,a+y,h+z],[0,0,0]);
 const searchText = value => String(value??'').trim().toLowerCase().replaceAll('ß','ss');
+const participationKeys=Participation.keys;
 const passageKeys=['pCourt','pSubject','pTopic','pSub','pKind','pBreadth','pIssue','pQuery','pDoc','pYear','pHit','pVersion'];
 let showPassages=false;
 function navigation(){
@@ -23,6 +24,7 @@ async function checkPassages(){
   return showPassages;
 }
 const pages = {
+  beteiligung:['Beteiligungen','Regierungen und Institutionen vor Gericht','Erkunde ausdrücklich belegte Erklärungen in Urteilen: nach Regierung, Rechtsgebiet und Herkunft der Vorlage.'],
   bericht:['Überblick','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
   passagen:['Textstellen','Themen in einzelnen Textstellen','Erkunde die Argumentation innerhalb der Urteile. Hier erhält jede analysierte Textstelle eine eigene Zuordnung. Der Bereich „Themen“ zeigt die Einordnung ganzer Urteile.'],
@@ -35,6 +37,7 @@ let db, state, rows=[], selected;
 const path = options => {
   const p=new URLSearchParams();
   const params={...state,...options};
+  if(params.page!=='beteiligung')for(const key of participationKeys)delete params[key];
   if(params.page!=='passagen'){
     for(const key of passageKeys) delete params[key];
   }
@@ -89,28 +92,32 @@ function method() {
 }
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
-  const keys=[...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
+  const keys=[...participationKeys,...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
   document.title=title+' · LawDB Discovery';
   navigation();
+  const participation=state.page==='beteiligung';
+  $('beteiligung').hidden=!participation;
   const passages=state.page==='passagen';
   $('passagen').hidden=!passages;
-  if(!db&&!passages){
+  if(!db&&!passages&&!participation){
     $('content').hidden=true;
     $('status').hidden=false;
     return;
   }
   $('content').hidden=false;
   $('status').hidden=true;
-  const stamp=passages?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
+  const stamp=(passages||participation)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
   $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
-  $('controls').hidden=$('grid').hidden=corpus||annual||passages;
+  $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;
-  atlas();
+  $('atlas').hidden=participation||passages||!db;
+  if(participation)return renderParticipation(state,change);
+  if(db)atlas();
   if(passages) return renderPassages(state);
   if(corpus) return method();
   if(annual) return renderYears(db,state,change);
@@ -325,14 +332,14 @@ async function load(){
       r.signals??=[];
     });
     db=data;
-    if(state.page==='passagen') return;
+    if(['passagen','beteiligung'].includes(state.page)) return;
     $('content').hidden=false;
     render();
     $('status').hidden=true;
   }catch(error){
     db=null;
-    $('content').hidden=state.page!=='passagen';
-    $('status').hidden=state.page==='passagen';
+    $('content').hidden=!['passagen','beteiligung'].includes(state.page);
+    $('status').hidden=['passagen','beteiligung'].includes(state.page);
     $('status').innerHTML='Derzeit sind keine Daten abrufbar. <a href="">Erneut laden</a>';
     console.error(error);
   }

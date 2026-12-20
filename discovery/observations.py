@@ -2,7 +2,7 @@
 import re
 from .clean import clean_text
 
-VERSION = 'observations-de-6'
+VERSION = 'observations-de-10'
 COUNTRIES = [
 ('AT','Österreich','österreichisch'),('BE','Belgien','belgisch'),('BG','Bulgarien','bulgarisch'),
 ('HR','Kroatien','kroatisch'),('CY','Zypern','zyprisch'),('CZ','Tschechien','tschechisch'),
@@ -23,30 +23,52 @@ def _patterns():
     for code, label, adj in COUNTRIES:
         noun = {'GB':r'vereinigten\s+königreichs(?:\s+großbritannien\s+und\s+nordirland)?',
                 'DE':r'(?:bundesrepublik\s+)?deutschland',
-                'NL':r'(?:königreichs\s+der\s+)?niederlande',
+                'NL':r'(?:königreichs\s+der\s+)?niederlanden?',
                 'CZ':r'(?:tschechischen\s+republik|tschechien)',
                 'SK':r'(?:slowakischen\s+republik|slowakei)',
-                'GR':r'(?:hellenischen\s+republik|griechenland)',
+                'GR':r'(?:(?:hellenischen|griechischen)\s+republik|griechenland)',
+                'PT':r'(?:portugiesischen\s+republik|portugal)',
+                'LI':r'(?:fürstentums\s+)?liechtenstein',
                 'LU':r'(?:großherzogtums\s+)?luxemburg',
                 'FR':r'(?:französischen\s+republik|frankreich)',
                 'IT':r'(?:italienischen\s+republik|italien)'}.get(code, re.escape(label.lower())+r's?')
-        pat = rf'\b(?:{adj}(?:e|en|er)(?:\s+regierung|(?=\s+und\s+(?:der\s+)?[a-zäöü]+\s+regierung))|regierung\s+(?:(?:des|der|von)\s+)?(?:republik\s+|königreichs\s+)?{noun})\b'
+        pat = rf'\b(?:{adj}(?:e|en|er)(?:\s+regierung|(?=\s+und\s+(?:der\s+)?[a-zäöü]+\s+regierung))|regierung\s+(?:(?:des|der|von)\s+)?(?:republik\s+|königreichs?\s+)?{noun})\b'
         if code == 'DE':
             pat += r'|\b(?:bundesregierung|bundesrepublik\s+deutschland)\b'
+        if code == 'SK':
+            pat += r'|\bslowakisch(?:e|en|er)\s+republik\b'
+        if code == 'GB':
+            pat += r'|\bregierung\s+des\s+vereinigte(?:n|s)\s+königs?reichs\b'
+        if code == 'HU':
+            pat += r'|\bungarischem\s+regierung\b'
+        if code == 'CH':
+            pat += r'|\bschweizerisch(?:e|en|er)\s+eidgenossenschaft\b'
+            pat += r'|\bschweizer\s+regierung\b'
+        if code == 'CY':
+            pat += r'|\bzypriotisch(?:e|en|er)\s+regierung\b'
+        if code == 'FR':
+            pat += r'|\bfranzösich(?:e|en|er)\s+regierung\b'
+        if code == 'GR':
+            pat += r'|\bhellenisch(?:e|en|er)\s+regierung\b'
         if code == 'BE':
             pat += r'|\bkönigreichs?\s+belgien\b'
         if code in ('IE','GB'):
             pat += rf'|\b{noun}\b'
         result.append((f'government:{code}',label,'government',code,re.compile(pat,re.I)))
     for ident,label,kind,pat in [
-        ('COM','Europäische Kommission','eu_institution',r'\b(?:europäischen?\s+kommission|(?:der|die)\s+kommission(?=\s*[,;]|$)|kommission\s+der\s+europäischen\s+(?:gemeinschaften|wirtschaftsgemeinschaft))\b'),
+        ('COM','Europäische Kommission','eu_institution',r'\b(?:(?:EWG|EG)[ -‑–]kommission|europäischen?\s+kommission|(?:der|die)\s+kommission(?=\s*[,;]|\s+(?:und|sowie)\s+|\s+hat\s+erklärungen|$)|kommission\s+der\.?\s+(?:EWG|EG|europäischen\.?\s+(?:gem(?:e)?inschaft(?:en)?|wirtschaftsgemeinschaft)))\b'),
         ('EP','Europäisches Parlament','eu_institution',r'\beuropäischen?\s+parlament(?:s)?\b'),
         ('EUCO','Europäischer Rat','eu_institution',r'\beuropäischen?\s+rat(?:s|es)?\b'),
         ('COUNCIL','Rat der Europäischen Union','eu_institution',r'\brat(?:s|es)?\s+der\s+europäischen\s+(?:union|gemeinschaften|wirtschaftsgemeinschaft)\b'),
         ('ECB','Europäische Zentralbank','eu_institution',r'\beuropäischen?\s+zentralbank\b'),
+        ('ECA','Europäischer Rechnungshof','eu_institution',r'\b(?:europäischen?\s+rechnungshof(?:s|es)?|rechnungshof(?:s|es)?\s+der\s+europäischen\s+(?:union|gemeinschaften))\b'),
+        ('CJEU','Gerichtshof der Europäischen Union','eu_institution',r'\bgerichtshof(?:s|es)?\s+der\s+europäischen\s+(?:union|gemeinschaften)\b'),
+        ('FRA','Agentur der Europäischen Union für Grundrechte','eu_body',r'\bagentur\s+der\s+europäischen\s+union\s+für\s+grundrechte\b'),
+        ('EMA','Europäische Arzneimittel-Agentur','eu_body',r'\beuropäischen?\s+arzneimittel[ -‑–]agentur\b'),
+        ('EASA','Europäische Agentur für Flugsicherheit','eu_body',r'\beuropäischen?\s+agentur\s+für\s+flugsicherheit\b'),
         ('EDPS','Europäischer Datenschutzbeauftragter','eu_body',r'\beuropäischen?\s+datenschutzbeauftragten\b'),
         ('ENISA','ENISA','eu_body',r'\b(?:agentur\s+der\s+europäischen\s+union\s+für\s+cybersicherheit|ENISA)\b'),
-        ('ESA','EFTA-Überwachungsbehörde','other',r'\bEFTA[ -‑–]überwachungsbehörde\b')]:
+        ('ESA','EFTA-Überwachungsbehörde','other',r'\b(?:EFTA[ -‑–]überwachungsbehörde|überwachungsbehörde\s+der\s+EFTA)\b')]:
         prefix = 'institution' if kind == 'eu_institution' else 'body'
         result.append((f'{prefix}:{ident}',label,kind,None,re.compile(pat,re.I)))
     return result
@@ -63,6 +85,8 @@ def extract(raw):
     body = re.search(r'\bfolgendes\s+urteil\b',text,re.I)
     if not body:
         body = re.search(r'(?m)^\s*\[Rn\.\s*1\]',text)
+    if not body:
+        body = re.search(r'(?im)^\s*(?:#{1,6}\s+)?(?:tatbestand|entscheidungsgründe)\s*(?:\{#[^}]+\})?\s*$',text)
     # Lists occur before the judgment's reasoning; reopening lists are all retained.
     limit = body.start() if body else len(text)
     for match in START.finditer(text,0,limit):
@@ -114,6 +138,11 @@ def extract(raw):
             found = False
             for ident,label,kind,country,pattern in PATTERNS:
                 matched = bool(pattern.search(actor_text))
+                if ident == 'institution:CJEU':
+                    # A named court may identify the forum for observations,
+                    # rather than the institution submitting them.
+                    matched = any(not re.search(r'\b(?:vor\s+dem|bei\s+dem|beim|am|an\s+den|dem)\s*$',actor_text[:m.start()],re.I)
+                                  for m in pattern.finditer(actor_text))
                 if block['rule']=='costs-explicit' and country:
                     _,country_label,adj = next(c for c in COUNTRIES if c[0]==country)
                     matched |= bool(re.search(rf'\b{adj}(?:e|en|er)(?=[^.;]{{0,240}}\bregierung\b)',actor_text,re.I))

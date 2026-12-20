@@ -85,3 +85,49 @@ folgendes Urteil
         for sentence in ('Die Klägerin beruft sich auf ein anderes Urteil, in dem die französische Regierung Erklärungen abgegeben hat.', 'Die Kosten eines anderen Verfahrens waren nicht erstattungsfähig, obwohl die französische Regierung Erklärungen abgegeben hat.'):
             r=extract('Entscheidungsgründe\n'+('Text. '*100)+'\nKosten\n'+sentence)
             self.assertEqual(r['actors'],[])
+
+    def test_hellenic_government_and_abbreviated_community_commission(self):
+        result=extract('unter Berücksichtigung der schriftlichen Erklärungen\n— der hellenischen Regierung, vertreten durch X,\nnach Anhörung der Schlussanträge\nfolgendes Urteil\n'+('Gründe. '*100)+'\nKosten\nDie Auslagen der Kommission der EG, die Erklärungen abgegeben hat, sind nicht erstattungsfähig.')
+        self.assertEqual({a['id'] for a in result['actors']},{'government:GR','institution:COM'})
+        for actor in result['actors']:
+            for evidence in actor['evidence']:
+                self.assertEqual(result['cleaned_text'][evidence['start']:evidence['end']],evidence['text'])
+
+    def test_new_aliases_in_reasoning_are_not_beteiligung(self):
+        self.assertEqual(extract('folgendes Urteil\n1 Die hellenische Regierung und die Kommission der EG wurden in einem anderen Urteil erwähnt.')['actors'],[])
+
+    def test_additional_national_aliases_and_historical_commissions(self):
+        for name,ident in [('Schweizer Regierung','government:CH'),('Regierung des Fürstentums Liechtenstein','government:LI'),('Regierung der Portugiesischen Republik','government:PT'),('Regierung der Griechischen Republik','government:GR'),('zypriotischen Regierung','government:CY'),('französichen Regierung','government:FR'),('EWG-Kommission','institution:COM'),('EG-Kommission','institution:COM'),('Kommission der EWG','institution:COM')]:
+            r=extract('unter Berücksichtigung der schriftlichen Erklärungen\n— der '+name+', vertreten durch X,\nnach Anhörung der Schlussanträge\nfolgendes Urteil')
+            self.assertEqual({a['id'] for a in r['actors']},{ident})
+
+    def test_regional_governments_are_not_national_governments(self):
+        r=extract('unter Berücksichtigung der schriftlichen Erklärungen\n— der flämischen Regierung, vertreten durch X,\n— der Regierung der Französischen Gemeinschaft, vertreten durch Y,\nnach Anhörung der Schlussanträge\nfolgendes Urteil')
+        self.assertEqual(r['actors'],[])
+        self.assertEqual(len(r['warnings']),2)
+
+    def test_full_state_names_and_additional_eu_bodies(self):
+        for name,ident in [('Schweizerischen Eidgenossenschaft','government:CH'),('Slowakischen Republik','government:SK'),('Agentur der Europäischen Union für Grundrechte','body:FRA'),('Europäischen Arzneimittel-Agentur','body:EMA'),('Europäischen Agentur für Flugsicherheit','body:EASA'),('Europäischen Rechnungshof','institution:ECA'),('Gerichtshof der Europäischen Union','institution:CJEU'),('Regierung des Königreich Spaniens','government:ES'),('Regierung des Vereinigten Königsreichs','government:GB')]:
+            r=extract('unter Berücksichtigung der Erklärungen\n— der '+name+', vertreten durch X,\nnach Anhörung der Schlussanträge\nfolgendes Urteil')
+            self.assertEqual({a['id'] for a in r['actors']},{ident})
+
+    def test_other_courts_and_councils_are_not_union_organs(self):
+        r=extract('unter Berücksichtigung der Erklärungen\n— des Europäischen Gerichtshofs für Menschenrechte, vertreten durch X,\n— des Europarats, vertreten durch Y,\nnach Anhörung der Schlussanträge\nfolgendes Urteil')
+        self.assertEqual(r['actors'],[])
+
+    def test_known_community_typographical_variants(self):
+        for name in ['Kommission der Europäischen Gemeinschaft','Kommission der Europäischen Geminschaften','Kommission der. Europäischen Gemeinschaften','Kommission der Europäischen. Gemeinschaften']:
+            r=extract('unter Berücksichtigung der Erklärungen\n— der '+name+', vertreten durch X,\nnach Anhörung der Schlussanträge\nfolgendes Urteil')
+            self.assertEqual({a['id'] for a in r['actors']},{'institution:COM'})
+
+    def test_reasoning_heading_bounds_unrecognised_legacy_preamble(self):
+        r=extract('Entscheidungsgründe\nUnter Berücksichtigung der Erklärungen der französischen Regierung in einem anderen Urteil.\nKosten\nKeine Kostenentscheidung.')
+        self.assertEqual(r['actors'],[])
+
+    def test_cjeu_forum_is_not_submitting_institution(self):
+        for forum in ('vor dem','beim','bei dem','dem','an den'):
+            text='Entscheidungsgründe\n'+('Text. '*100)+'\nKosten\nDie Auslagen der französischen Regierung, die '+forum+' Gerichtshof der Europäischen Union Erklärungen abgegeben hat, sind nicht erstattungsfähig.'
+            r=extract(text)
+            self.assertEqual({a['id'] for a in r['actors']},{'government:FR'})
+        positive=extract('unter Berücksichtigung der Erklärungen\n— des Gerichtshofs der Europäischen Union, vertreten durch X,\nnach Anhörung der Schlussanträge\nfolgendes Urteil')
+        self.assertEqual({a['id'] for a in positive['actors']},{'institution:CJEU'})
