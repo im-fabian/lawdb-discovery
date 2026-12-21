@@ -54,3 +54,20 @@ test('year legend excludes inactive people and ranks actual annual counts',()=>{
  assert.equal(Persons.series('advocates_general',rows)[0].color,Persons.series('advocates_general',rows.slice(0,1))[0].color);
  assert.equal(Persons.color('rapporteurs','a'),Persons.color('rapporteurs','a'));
 });
+test('reverse subject ranking deduplicates people and uses known-role judgments',()=>{
+ const report={registries:{advocates_general:[{id:'a',label:'A',nationality:'DE'},{id:'b',label:'B'}]},documents:[
+ {date:'2020-01-01',court:'EuGH',subjects:['x'],advocates_general:['a','a','b']},
+ {date:'2020-02-01',court:'EuGH',subjects:['x'],advocates_general:['a']},
+ {date:'2020-03-01',court:'EuGH',subjects:['x'],advocates_general:[]},
+ {date:'2020-01-01',court:'EuG',subjects:['x'],advocates_general:['b']},
+ {date:'2010-01-01',court:'EuGH',subjects:['x'],advocates_general:['b']},
+ {date:'2020-01-01',court:'EuGH',subjects:['y'],advocates_general:['b']}]};
+ const state={nCourt:'EuGH',nFrom:'2020',nTo:'2020',nSubject:'y'};
+ const result=Persons.subjectPeople(report,state,'x','advocates_general');
+ assert.equal(result.total,3);assert.equal(result.covered,2);assert.equal(result.missing,1);
+ assert.deepEqual(result.rows.map(r=>[r.id,r.count]),[['a',2],['b',1]]);
+ assert.equal(result.rows[0].nationality,'DE');
+ assert.equal(Persons.subjectPeople(report,state,'none','advocates_general').rows.length,0);
+ assert.equal(Persons.subjectPeople(report,state,'x','rapporteurs').covered,0);
+ assert.equal(state.nSubject,'y');
+});

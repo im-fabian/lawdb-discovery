@@ -1,6 +1,6 @@
 'use strict';
 const Persons=(()=>{
- const keys=['nCourt','nSubject','nFrom','nTo','nGroup','nActor'];
+ const keys=['nCourt','nSubject','nFrom','nTo','nGroup','nActor','nReverseSubject','nReverseGroup'];
  const unique=a=>[...new Set(a||[])];
  const dimensions=['referring_countries','chambers','rapporteurs','advocates_general'];
  const peopleKeys=['rapporteurs','advocates_general'];
@@ -36,8 +36,13 @@ const Persons=(()=>{
   };
   return {docs,years,groups,subjectRows};
  }
+ function subjectPeople(data,state,subject,role){
+  const selected=model(data,{...state,nSubject:subject});
+  const total=selected.docs.length,covered=selected.docs.filter(d=>d[role]?.length).length;
+  return {total,covered,missing:total-covered,rows:selected.groups(role)};
+ }
  const csv=rows=>'\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^[\s]*[=+\-@]|^[\t\r\n]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n');
- return {keys,dimensions,model,csv,temporal,activeYear,color,series};
+ return {keys,dimensions,model,csv,temporal,activeYear,color,series,subjectPeople};
 })();
 if(typeof module!=='undefined')module.exports=Persons;
 let personsData,personsPromise,personsToken=0,personsObserver;
@@ -62,12 +67,32 @@ async function renderPersons(state,change){
  const field=(label,key,options)=>'<label>'+label+'<select data-filter="'+key+'">'+options+'</select></label>';
  const group=['chambers','rapporteurs','advocates_general'].includes(state.nGroup)?state.nGroup:'advocates_general';
  const actors=m.groups(group),actor=actors.find(a=>a.id===state.nActor)||actors[0];
+ const reverseGroup=['chambers','rapporteurs','advocates_general'].includes(state.nReverseGroup)?state.nReverseGroup:'advocates_general';
+ const reverseSubjects=(data.subjects||[]).slice().sort((a,b)=>a.label.localeCompare(b.label,'de'));
+ const reverseSubject=reverseSubjects.find(s=>s.id===(state.nReverseSubject||state.nSubject))||reverseSubjects[0];
+ const reverse=reverseSubject?Persons.subjectPeople(data,state,reverseSubject.id,reverseGroup):{total:0,covered:0,missing:0,rows:[]};
  const controls=field('Gericht','nCourt',opt('','Beide Gerichte',state.nCourt||'')+['EuGH','EuG'].map(c=>opt(c,c,state.nCourt)).join(''))+field('Rechtsgebiet','nSubject',opt('','Alle Rechtsgebiete',state.nSubject||'')+(data.subjects||[]).map(s=>opt(s.id,s.label,state.nSubject)).join(''))+['nFrom','nTo'].map((k,i)=>'<label>'+['Ab Jahr','Bis Jahr'][i]+'<input type="number" min="1950" max="2100" data-filter="'+k+'" value="'+esc(state[k]||'')+'"></label>').join('');
  host.innerHTML=(data.warnings?.length?'<p role="status" class="note">'+data.warnings.map(w=>esc(typeof w==='string'?w:JSON.stringify(w))).join(' · ')+'</p>':'')+'<div class="yearFilters">'+controls+'<button id="nReset">Zurücksetzen</button></div><p class="note">Datenstand '+esc(data.asof)+'. '+num(m.docs.length)+' Urteile in der Auswahl. Die Angaben stammen aus den verknüpften Verfahren; sie belegen keine gesondert geprüfte Besetzung jedes Urteils. Ein gemeinsames Urteil zählt einmal je Zuordnung, auch bei verbundenen Verfahren. Die Jahresachse zeigt das Entscheidungsjahr, nicht das Eingangsjahr der Vorlage. Fehlende Angaben werden nicht ergänzt.</p>'+
  Persons.dimensions.map(k=>'<section class="personPanel" id="n-'+k+'"><div class="topline"><h2>'+labels[k]+'</h2><button data-csv="'+k+'">CSV ↓</button></div><p class="note" data-coverage></p><div class="personGraph"></div><div class="personLegend"></div><div class="yearStep"><button data-prev aria-label="Vorheriges Jahr">←</button><label>Jahr<select data-year aria-label="Jahr auswählen"></select></label><button data-next aria-label="Nächstes Jahr">→</button></div><div data-values aria-live="polite"></div><details><summary>Alle Jahreszahlen als Tabelle</summary><div data-table></div></details></section>').join('')+
  '<section class="personPanel"><div class="topline"><h2>Gerichte mit den meisten Vorlagen</h2><button data-csv="referring_courts">CSV ↓</button></div><p class="note">Urteile mit mindestens einer Vorlage des Gerichts; verbundene Verfahren zählen je Gericht einmal. Alle erfassten Gerichte, nach Zahl absteigend.</p><div id="nCourts"></div></section>'+
- '<section class="personPanel"><h2>Rechtsgebiete und Zuordnungen</h2><div class="yearFilters">'+field('Vergleich nach','nGroup',['advocates_general','rapporteurs','chambers'].map(k=>opt(k,labels[k],group)).join(''))+field('Person / Kammer','nActor',actors.map(a=>opt(a.id,a.label+(a.nationality?' ('+a.nationality+')':''),actor?.id)).join(''))+'</div><p class="note">Anteil eines Rechtsgebiets an allen Urteilen der gewählten Person oder Kammer gegenüber dem Anteil in der gefilterten Auswahl mit Angaben zur selben Rolle. Mehrfachzuordnungen sind möglich. Diese beschreibenden Anteile zeigen keine kausale Spezialisierung; Amtszeiten, Gericht, Fallmix und fehlende Angaben können Unterschiede erklären.</p><button data-csv="subjects">CSV ↓</button><div id="nSubjects"></div></section>';
- host.querySelectorAll('[data-filter]').forEach(el=>el.onchange=()=>{const patch={[el.dataset.filter]:el.value};if(el.dataset.filter==='nGroup')patch.nActor='';if(el.dataset.filter==='nFrom'&&state.nTo&&el.value>state.nTo)patch.nTo=el.value;if(el.dataset.filter==='nTo'&&state.nFrom&&el.value<state.nFrom)patch.nFrom=el.value;change(patch)});
+ '<section class="personPanel"><h2>Rechtsgebiete und Zuordnungen</h2><div class="yearFilters">'+field('Vergleich nach','nGroup',['advocates_general','rapporteurs','chambers'].map(k=>opt(k,labels[k],group)).join(''))+field('Person / Kammer','nActor',actors.map(a=>opt(a.id,a.label+(a.nationality?' ('+a.nationality+')':''),actor?.id)).join(''))+'</div><p class="note">Anteil eines Rechtsgebiets an allen Urteilen der gewählten Person oder Kammer gegenüber dem Anteil in der gefilterten Auswahl mit Angaben zur selben Rolle. Mehrfachzuordnungen sind möglich. Diese beschreibenden Anteile zeigen keine kausale Spezialisierung; Amtszeiten, Gericht, Fallmix und fehlende Angaben können Unterschiede erklären.</p><button data-csv="subjects">CSV ↓</button><div id="nSubjects"></div></section>'+
+ '<section class="personPanel" id="nReverse"><div class="topline"><h2>Wer bearbeitet dieses Rechtsgebiet?</h2><button data-csv="subjectPeople">CSV ↓</button></div><div class="yearFilters">'+field('Rechtsgebiet für diese Tabelle','nReverseSubject',reverseSubjects.map(s=>opt(s.id,s.label,reverseSubject?.id)).join(''))+field('Rolle','nReverseGroup',['advocates_general','rapporteurs','chambers'].map(k=>opt(k,labels[k],reverseGroup)).join(''))+'</div><p class="note">Gericht und Jahresgrenzen oben gelten auch hier. Das Rechtsgebiet wird für diese Tabelle separat gewählt. Gezählt werden Urteile mit verknüpften Verfahrensmetadaten; die Angaben belegen keine gesondert geprüfte Urteilsbesetzung. Mehrere Zuordnungen je Urteil sind möglich, daher können die Anteile zusammen über 100 % liegen.</p><div id="nSubjectPeople" aria-live="polite"></div></section>';
+ host.querySelectorAll('[data-filter]').forEach(el=>el.onchange=()=>{
+  const key=el.dataset.filter,patch={[key]:el.value};
+  const preserve=key==='nReverseSubject'||key==='nReverseGroup';
+  const sectionTop=preserve?host.querySelector('#nReverse').getBoundingClientRect().top:0;
+  if(key==='nGroup')patch.nActor='';
+  if(key==='nFrom'&&state.nTo&&el.value>state.nTo)patch.nTo=el.value;
+  if(key==='nTo'&&state.nFrom&&el.value<state.nFrom)patch.nFrom=el.value;
+  change(patch);
+  if(preserve)requestAnimationFrame(()=>{
+   if(host.hidden)return;
+   const section=host.querySelector('#nReverse'),control=section?.querySelector('[data-filter="'+key+'"]');
+   if(!control)return;
+   control.focus({preventScroll:true});
+   window.scrollBy(0,section.getBoundingClientRect().top-sectionTop);
+  });
+ });
  host.querySelector('#nReset').onclick=()=>change(Object.fromEntries(Persons.keys.map(k=>[k,''])));
  const csvRows={};
  const plots=[];
@@ -131,6 +156,9 @@ async function renderPersons(state,change){
   info.onmouseleave=()=>{if(document.activeElement!==info)tip.hidePopover()};
   info.onblur=()=>tip.hidePopover();
  }
+ const roleNames={advocates_general:'Generalanwalt',rapporteurs:'Berichterstatter',chambers:'Kammer'};
+ csvRows.subjectPeople=[['Rechtsgebiet','Rolle','Person / Kammer','Nationalität','Urteile','Urteile des Rechtsgebiets mit bekannter Rolle','Alle Urteile des Rechtsgebiets','Anteil in %'],...reverse.rows.map(r=>[reverseSubject.label,roleNames[reverseGroup],r.label,r.nationality,r.count,reverse.covered,reverse.total,r.count*100/reverse.covered])];
+ host.querySelector('#nSubjectPeople').innerHTML='<p>'+esc(reverseSubject?.label||'Kein Rechtsgebiet vorhanden')+' · '+num(reverse.total)+' Urteile, davon '+num(reverse.covered)+' mit Angabe zur Rolle „'+roleNames[reverseGroup]+'“. '+num(reverse.missing)+' ohne Rollenangabe.</p><p class="note">Der Anteil bezieht sich auf die '+num(reverse.covered)+' Urteile dieses Rechtsgebiets mit bekannter Rolle.</p>'+(reverse.rows.length?table([roleNames[reverseGroup],'Nationalität','Urteile','Anteil an Verfahren des Rechtsgebiets'],reverse.rows.map(r=>[r.label,r.nationality,num(r.count),pct(r.count,reverse.covered)])):'<p>Keine Zuordnungen für dieses Rechtsgebiet im gewählten Gericht und Zeitraum.</p>');
  host.querySelectorAll('[data-csv]').forEach(b=>b.onclick=()=>{const url=URL.createObjectURL(new Blob([Persons.csv(csvRows[b.dataset.csv])],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='lawdb-personen-'+b.dataset.csv+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
  plots.forEach(p=>p());personsObserver=new ResizeObserver(()=>plots.forEach(p=>p()));host.querySelectorAll('.personGraph').forEach(g=>personsObserver.observe(g));
 }
