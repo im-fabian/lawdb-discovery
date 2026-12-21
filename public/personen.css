@@ -6,3 +6,6 @@
 #personen [data-table] th:first-child{z-index:3}
 #personen .yearStep label{display:flex;align-items:center;gap:.6rem}
 .personLegend[hidden]{display:none}
+
+#personen .personRoleInfo{border:0;background:transparent;padding:2px;min-width:28px;min-height:28px;font-size:18px;color:var(--teal)}
+.personRoleTooltip{position:fixed;inset:auto;margin:0;width:min(340px,calc(100vw - 16px));padding:12px 16px;border:1px solid var(--rule);border-radius:5px;background:var(--ink);color:white;font:14px/1.5 system-ui;white-space:normal;box-shadow:0 4px 16px #0002}

@@ -111,7 +111,26 @@ async function renderPersons(state,change){
  const courts=m.groups('referring_courts');csvRows.referring_courts=[['Gericht','Staat','Urteile'],...courts.map(c=>[c.label,c.country,c.count])];host.querySelector('#nCourts').innerHTML=table(...[csvRows.referring_courts[0],csvRows.referring_courts.slice(1)]);
  const subjectRows=actor?m.subjectRows(group,actor.id):[];
  csvRows.subjects=[['Rechtsgebiet','Urteile der Auswahl','Alle Urteile der Person/Kammer','Rechtsgebiet im Gesamtkorpus','Korpus mit Rollenangabe'],...subjectRows.map(s=>[s.label,s.count,s.denominator,s.total,s.baseline])];
- host.querySelector('#nSubjects').innerHTML=actor?'<p>'+esc(actor.label)+' · '+num(m.docs.filter(d=>d[group]?.includes(actor.id)).length)+' Urteile</p>'+table(['Rechtsgebiet','Urteile','Anteil Person/Kammer','Anteil Auswahl mit Rollenangabe'],subjectRows.map(s=>[s.label,s.count+' / '+s.denominator,pct(s.count,s.denominator),pct(s.total,s.baseline)])):'<p>Keine Angaben für diese Auswahl.</p>';
+ host.querySelector('#nSubjects').innerHTML=actor?'<p>'+esc(actor.label)+' · '+num(m.docs.filter(d=>d[group]?.includes(actor.id)).length)+' Urteile</p>'+table(['Rechtsgebiet','Urteile','Anteil Person/Kammer','Anteil des Rechtsgebiets an allen Verfahren'],subjectRows.map(s=>[s.label,s.count+' / '+s.denominator,pct(s.count,s.denominator),pct(s.total,s.baseline)])):'<p>Keine Angaben für diese Auswahl.</p>';
+ if(actor){
+  const header=host.querySelector('#nSubjects th:last-child');
+  const role={advocates_general:'ein Generalanwalt',rapporteurs:'ein Berichterstatter',chambers:'eine Kammer'}[group];
+  const note='Berücksichtigt werden nur Urteile, bei denen '+role+' bekannt ist. Der Anteil bezieht sich auf alle diese Urteile in der aktuellen Auswahl.';
+  const info=document.createElement('button'),tip=document.createElement('span');
+  info.type='button';info.className='personRoleInfo';info.textContent='ⓘ';info.setAttribute('aria-label','Bezugsgröße erklären');info.setAttribute('aria-describedby','nRoleTooltip');
+  tip.id='nRoleTooltip';tip.className='personRoleTooltip';tip.setAttribute('role','tooltip');tip.setAttribute('popover','auto');tip.textContent=note;
+  header.append(' ',info);host.querySelector('#nSubjects').append(tip);
+  info.setAttribute('aria-controls',tip.id);
+  const show=()=>{
+   tip.showPopover();
+   const box=info.getBoundingClientRect();
+   tip.style.left=Math.max(8,Math.min(box.right-tip.offsetWidth,window.innerWidth-tip.offsetWidth-8))+'px';
+   tip.style.top=Math.max(8,Math.min(box.bottom+6,window.innerHeight-tip.offsetHeight-8))+'px';
+  };
+  info.onclick=info.onmouseenter=info.onfocus=show;
+  info.onmouseleave=()=>{if(document.activeElement!==info)tip.hidePopover()};
+  info.onblur=()=>tip.hidePopover();
+ }
  host.querySelectorAll('[data-csv]').forEach(b=>b.onclick=()=>{const url=URL.createObjectURL(new Blob([Persons.csv(csvRows[b.dataset.csv])],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='lawdb-personen-'+b.dataset.csv+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
  plots.forEach(p=>p());personsObserver=new ResizeObserver(()=>plots.forEach(p=>p()));host.querySelectorAll('.personGraph').forEach(g=>personsObserver.observe(g));
 }
