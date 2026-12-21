@@ -12,3 +12,16 @@ test('explicit signal selection and no data are handled',()=>{assert.equal((figu
 test('long headings grow height and retain escaped text',()=>{const long=figure({...series,label:'Wort '.repeat(50),subject:'Rechtsgebiet '.repeat(20)},db);assert.ok(long.height>figure(series,db).height);parse(long.svg);});
 test('metadata series uses the correct denominator label',()=>{assert.ok(figure({...series,type:'Rechtsgebiet'},db).svg.includes('Urteile mit Rechtsgebiet'));});
 test('PNG download produces 300 dpi pHYs with valid CRC and paper pixel dimensions',async()=>{const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64');let saved,canvas;const old={document:global.document,Image:global.Image,setTimeout:global.setTimeout};global.setTimeout=fn=>{fn()};global.Image=class{set src(v){queueMicrotask(()=>this.onload())}};global.document={body:{append(){}},createElement(tag){if(tag==='canvas')return canvas={getContext(){return {fillRect(){},drawImage(){}}},toBlob(cb){cb(new Blob([png],{type:'image/png'}))}};return {set href(value){this.url=value},set download(value){this.name=value},click(){saved={url:this.url,name:this.name}},remove(){}}}};const orig=URL.createObjectURL,revoke=URL.revokeObjectURL;URL.createObjectURL=blob=>{if(blob.type==='image/png')saved={blob};return 'blob:test'};URL.revokeObjectURL=()=>{};let result;global.document.createElement=((fn)=>function(tag){const el=fn(tag);if(tag==='a')el.click=function(){result={...saved,name:this.name}};return el})(global.document.createElement);try{await download(series,db,series.signals,'png');assert.equal(canvas.width,2126);assert.equal(canvas.height,Math.round(2126*figure(series,db).height/1000));assert.match(result.name,/\.png$/);const bytes=Buffer.from(await result.blob.arrayBuffer());assert.equal(bytes.toString('ascii',37,41),'pHYs');assert.equal(bytes.readUInt32BE(41),11811);assert.equal(bytes.readUInt32BE(45),11811);assert.equal(bytes[49],1);let crc=0xffffffff;for(const b of bytes.subarray(37,50)){crc^=b;for(let k=0;k<8;k++)crc=crc&1?0xedb88320^(crc>>>1):crc>>>1}assert.equal(bytes.readUInt32BE(50),(crc^0xffffffff)>>>0);assert.deepEqual(bytes.subarray(54),png.subarray(33));}finally{Object.assign(global,old);URL.createObjectURL=orig;URL.revokeObjectURL=revoke;}});
+test('barFigure creates valid standalone SVG with escaped labels and legend only when mixed',()=>{
+ const {barFigure}=require('../public/chart-export.js');
+ const mixed=barFigure({title:'Beteiligungen je Akteur',subtitle:'EuGH · Alle Urteile',stats:[{label:'Verfahren mit Beteiligung',value:'2'}],rows:[{label:'Deutschland & Co.',kind:'government',count:10,rate:'50 %'},{label:'Europäische Kommission',kind:'eu_institution',count:18,rate:'90 %'}],footnotes:['Quelle: LawDB Discovery']});
+ parse(mixed.svg);
+ assert.ok(mixed.svg.includes('180mm'));
+ assert.ok(mixed.svg.includes('Deutschland &amp; Co.'));
+ assert.ok(mixed.svg.includes('Regierung / Mitgliedstaat'));
+ assert.ok(mixed.svg.includes('EU-Organ / -Einrichtung'));
+ const govOnly=barFigure({title:'Beteiligungen je Mitgliedstaat',subtitle:'EuGH',rows:[{label:'Deutschland',kind:'government',count:10,rate:'50 %'}]});
+ parse(govOnly.svg);
+ assert.ok(!govOnly.svg.includes('EU-Organ / -Einrichtung'));
+ assert.throws(()=>barFigure({title:'Leer',rows:[]}),/Keine Daten/);
+});

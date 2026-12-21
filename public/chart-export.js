@@ -56,9 +56,55 @@ function density(bytes){
 }
 async function download(series,db,signals,format){
  const {svg,width,height}=figure(series,db,signals),name='lawdb-'+series.court+'-'+series.label.replace(/[^\p{L}\d]+/gu,'-').slice(0,65);
+ await exportSvg(svg,width,height,name,format);
+}
+async function exportSvg(svg,width,height,name,format){
  if(format==='svg'){save(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}),name+'.svg');return}
  const url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}));
  try{const image=new Image();await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(new Error('Grafik konnte nicht gerendert werden.'));image.src=url});const canvas=document.createElement('canvas');canvas.width=Math.round(180/25.4*300);canvas.height=Math.round(canvas.width*height/width);const ctx=canvas.getContext('2d');if(!ctx)throw new Error('PNG-Export wird von diesem Browser nicht unterstützt.');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));if(!blob)throw new Error('PNG-Export fehlgeschlagen.');save(new Blob([density(new Uint8Array(await blob.arrayBuffer()))],{type:'image/png'}),name+'.png')}finally{URL.revokeObjectURL(url)}
 }
-const api={figure,download};root.LawDBChartExport=api;if(typeof module!=='undefined')module.exports=api;
+function barFigure(spec){
+ const rows=spec.rows||[];
+ if(!rows.length) throw new Error('Keine Daten für den Export.');
+ const width=1000,labelW=285,valueW=145,left=36+labelW,right=width-36-valueW,barW=right-left,rowH=28,barH=18;
+ const title=wrap(spec.title||'Beteiligungen',52),meta=wrap(spec.subtitle||'',94);
+ const top=148+title.length*34+Math.max(0,meta.length-1)*18,chartH=rows.length*rowH,bottom=top+chartH;
+ const hasLegend=rows.some(r=>r.kind==='government')&&rows.some(r=>r.kind!=='government');
+ const footLines=spec.footnotes||[];
+ const height=bottom+(hasLegend?58:32)+footLines.length*20+24;
+ const max=Math.max(1,...rows.map(r=>r.count));
+ const pctFmt=v=>!v&&v!==0?'–':Number(v).toLocaleString('de-DE',{maximumFractionDigits:1})+' %';
+ const out=['<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="'+(height/width*180).toFixed(2)+'mm" viewBox="0 0 '+width+' '+height+'" role="img" aria-labelledby="bar-title bar-description">','<title id="bar-title">'+xml(spec.title||'Beteiligungen')+'</title><desc id="bar-description">'+xml(spec.description||spec.subtitle||'')+'</desc>','<rect width="100%" height="100%" fill="white"/>','<g font-family="Arial, Helvetica, sans-serif" fill="#162d36">'];
+ const text=(x,y,value,size=15,extra='')=>out.push('<text x="'+x+'" y="'+y+'" font-size="'+size+'" '+extra+'>'+xml(value)+'</text>');
+ meta.forEach((s,i)=>{if(s)text(36,35+i*18,s,14,'font-weight="700" fill="#006b60"')});
+ title.forEach((s,i)=>text(36,78+i*34+Math.max(0,meta.length-1)*18,s,29,'font-family="Georgia, Times New Roman, serif"'));
+ const summaryY=98+title.length*34+Math.max(0,meta.length-1)*18;
+ (spec.stats||[]).slice(0,3).forEach((s,i)=>{const sx=[36,330,660][i];text(sx,summaryY-12,s.label,13,'fill="#506367"');text(sx,summaryY+14,s.value,23)});
+ const stepTick=Math.ceil(max/4);
+ for(let i=0;i<=4;i++){const v=i*stepTick;if(v>max*1.05&&i>0)continue;const gx=left+(barW*v/max);if(gx>right+2)continue;out.push('<path d="M'+gx.toFixed(1)+' '+(top-8)+'V'+bottom+'" fill="none" stroke="#d4dad7"/>');text(gx,top-14,Number(v).toLocaleString('de-DE'),12,'text-anchor="middle" fill="#506367"')}
+ rows.forEach((r,i)=>{
+  const y=top+i*rowH,fill=r.kind==='government'?'#006b60':'#a74320',w=r.count?Math.max(2,barW*r.count/max):0;
+  const labelText=String(r.label||'');
+  const shortLabel=labelText.length>38?labelText.slice(0,37)+'…':labelText;
+  text(left-12,y+15,shortLabel,13,'text-anchor="end" fill="#162d36"');
+  out.push('<rect x="'+left+'" y="'+(y+2)+'" width="'+barW+'" height="'+barH+'" fill="#f1f5f3" rx="2"/>');
+  if(w)out.push('<rect x="'+left+'" y="'+(y+2)+'" width="'+w.toFixed(1)+'" height="'+barH+'" fill="'+fill+'" rx="2"/>');
+  const val=Number(r.count).toLocaleString('de-DE')+(r.rate?' · '+r.rate:'');
+  text(right+10,y+15,val,13,'fill="#162d36"');
+ });
+ let fy=bottom+24;
+ if(hasLegend){
+  out.push('<rect x="36" y="'+(fy-11)+'" width="18" height="12" fill="#006b60" rx="2"/>');text(60,fy,'Regierung / Mitgliedstaat',13);
+  out.push('<rect x="280" y="'+(fy-11)+'" width="18" height="12" fill="#a74320" rx="2"/>');text(304,fy,'EU-Organ / -Einrichtung',13);
+  fy+=26;
+ }
+ footLines.forEach((line,i)=>text(36,fy+i*20,line,12,'fill="#506367"'));
+ out.push('</g></svg>');
+ return {svg:out.join(''),width,height};
+}
+async function downloadBar(spec,format){
+ const {svg,width,height}=barFigure(spec),name=(spec.filename||'lawdb-beteiligungen').replace(/[^\p{L}\d-]+/gu,'-').replace(/-+/g,'-').slice(0,75);
+ await exportSvg(svg,width,height,name,format);
+}
+const api={figure,download,barFigure,downloadBar};root.LawDBChartExport=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);

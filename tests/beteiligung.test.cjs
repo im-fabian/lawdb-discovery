@@ -37,3 +37,23 @@ test('participation bootstraps despite legacy fetch failure and navigation clear
 });
 test('applicable member states with zero detected observations remain visible',()=>{const d={...data,actors:[...actors,{id:'ES',label:'Spanien',kind:'government',eu_from:'1986-01-01',country_code:'ES'}]};const es=P.model(d,{}).actors.find(a=>a.id==='ES');assert.equal(es.count,0);assert.equal(es.denominator,3);const eca={id:'ECA',label:'Europäischer Rechnungshof',kind:'eu_institution'};const none=P.model({...data,actors:[...actors,eca],documents:[]},{});assert.equal(none.actors.find(a=>a.id==='ECA').count,0);assert.equal(none.actors.find(a=>a.id==='ECA').denominator,0);assert.equal(none.actors.some(a=>a.kind==='government'),false);assert.match(P.csv([['  =SUM(A1)']]),/"'  =SUM/);});
 test('small positive shares remain visible and specialty rows can sort by rate',()=>{assert.equal(P.formatRate(2,14490),'<0,1 %');assert.equal(P.formatRate(0,14490),'0 %');assert.equal(P.formatRate(1,0),'–');const m=P.model(data,{bActor:'DE',bSort:'rate'});assert.equal(m.subject[0].key,'B');assert.ok(P.keys.includes('bSort'));});
+test('actor group filter hides institutions and prevents commission from inflating participated count',()=>{
+ const all=P.model(data,{});
+ assert.equal(all.participatedCount,2);
+ const govs=P.model(data,{bKind:'governments'});
+ assert.equal(govs.actors.some(a=>a.id==='COM'),false);
+ assert.equal(govs.actors.some(a=>a.id==='NO'),false);
+ assert.equal(govs.actors.some(a=>a.id==='DE'),true);
+ assert.equal(govs.participatedCount,1);
+ const govsAllStates=P.model(data,{bKind:'governments',bScope:'all'});
+ assert.equal(govsAllStates.actors.some(a=>a.id==='NO'),true);
+ assert.equal(govsAllStates.participatedCount,2);
+ const inst=P.model(data,{bKind:'institutions'});
+ assert.deepEqual(inst.actors.map(a=>a.id),['COM']);
+ assert.equal(inst.participatedCount,2);
+ const withOrigin=P.model(data,{bKind:'governments',bReferral:'with_origin'});
+ assert.equal(withOrigin.usable.length,2);
+ assert.equal(withOrigin.participatedCount,1);
+ assert.ok(P.keys.includes('bKind'));
+ assert.ok(P.keys.includes('bReferral'));
+});

@@ -1,24 +1,29 @@
 'use strict';
 /* Counts use judgments with analysable German source texts, never inferred nonparticipation. */
 const Participation = (()=>{
- const keys=['bView','bCourt','bActor','bSubject','bFrom','bTo','bScope','bQuery','bCountry','bDoc','bPage','bSort'];
+ const keys=['bView','bCourt','bActor','bSubject','bFrom','bTo','bScope','bKind','bReferral','bQuery','bCountry','bDoc','bPage','bSort'];
  const formatRate=(a,b)=>!b?'–':a>0&&100*a/b<0.1?'<0,1 %':(100*a/b).toLocaleString('de-DE',{maximumFractionDigits:1})+' %';
  const unique=a=>[...new Set(a||[])];
  const member=(a,date)=>!!a.eu_from&&date>=a.eu_from&&(!a.eu_to||date<a.eu_to);
  const eligible=d=>d.status==='analysed';
+ const inKind=(a,kind)=>kind==='governments'?a?.kind==='government':kind==='institutions'?!!a&&a.kind!=='government':!!a;
  function model(data,state={}){
   const registry=new Map(data.actors.map(a=>[a.id,a]));
   const scope=state.bScope!=='all';
+  const kind=['governments','institutions'].includes(state.bKind)?state.bKind:'all';
+  const referral=state.bReferral==='with_origin';
   const gov=(id,date)=>{const a=registry.get(id);return a?.kind==='government'&&(!scope||member(a,date));};
-  const docs=data.documents.filter(d=>(!state.bCourt||d.court===state.bCourt)&&(!state.bFrom||d.date.slice(0,4)>=state.bFrom)&&(!state.bTo||d.date.slice(0,4)<=state.bTo)&&(!state.bSubject||(d.subjects||[]).includes(state.bSubject)));
+  const activeActor=(id,date)=>{const a=registry.get(id);return inKind(a,kind)&&(a.kind!=='government'||!scope||member(a,date));};
+  const docs=data.documents.filter(d=>(!state.bCourt||d.court===state.bCourt)&&(!state.bFrom||d.date.slice(0,4)>=state.bFrom)&&(!state.bTo||d.date.slice(0,4)<=state.bTo)&&(!state.bSubject||(d.subjects||[]).includes(state.bSubject))&&(!referral||(d.referring_countries||[]).length>0));
   const usable=docs.filter(eligible), actor=registry.get(state.bActor);
   const base=actor?usable.filter(d=>actor.kind!=='government'||!scope||member(actor,d.date)):[];
   const has=(d,id)=>(d.actors||[]).includes(id);
+  const participatedDocs=usable.filter(d=>unique(d.actors).some(id=>activeActor(id,d.date)));
   const rank=usable.map(d=>({...d,count:unique(d.actors).filter(id=>gov(id,d.date)).length})).filter(d=>d.count).sort((a,b)=>b.count-a.count||b.date.localeCompare(a.date)||String(a.id).localeCompare(String(b.id)));
   const actors=data.actors.map(a=>{
    const den=usable.filter(d=>a.kind!=='government'||!scope||member(a,d.date));
    return {...a,count:den.filter(d=>has(d,a.id)).length,denominator:den.length};
-  }).filter(a=>a.kind==='eu_institution'||(a.kind==='government'?a.denominator>0:a.count>0)).sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'de'));
+  }).filter(a=>inKind(a,kind)&&(a.kind==='eu_institution'||(a.kind==='government'?a.denominator>0:a.count>0))).sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'de'));
   const grouped=(values)=>{
    const groups=new Map();
    for(const d of base)for(const key of unique(values(d))){const g=groups.get(key)||{key,count:0,denominator:0};g.denominator++;if(has(d,actor.id))g.count++;groups.set(key,g);}
@@ -28,11 +33,11 @@ const Participation = (()=>{
   const origins=grouped(d=>d.referring_countries?.length?d.referring_countries:['__unknown']).filter(g=>state.bCountry!=='own'||g.key===actor?.country_code).filter(g=>state.bCountry!=='other'||(g.key!=='__unknown'&&g.key!==actor?.country_code));
   if(state.bSort==='rate')for(const list of [subject,origins])list.sort((a,b)=>(b.denominator?b.count/b.denominator:0)-(a.denominator?a.count/a.denominator:0)||b.count-a.count);
   const years=grouped(d=>[d.date.slice(0,4)]).sort((a,b)=>a.key.localeCompare(b.key));
-  return {docs,usable,rank,actors,subject,origins,years,actor,registry,base};
+  return {docs,usable,rank,actors,subject,origins,years,actor,registry,base,participatedDocs,participatedCount:participatedDocs.length,actorKind:kind};
  }
  const csvCell=value=>'"'+String(value??'').replace(/^[\s]*[=+\-@]|^[\t\r\n]/,"'$&").replaceAll('"','""')+'"';
  const csv=rows=>'\ufeff'+rows.map(r=>r.map(csvCell).join(';')).join('\r\n');
- return {keys,member,eligible,model,csv,formatRate};
+ return {keys,member,eligible,inKind,model,csv,formatRate};
 })();
 if(typeof module!=='undefined')module.exports=Participation;
 
@@ -59,7 +64,9 @@ async function renderParticipation(state,change){
  const actorOptions=governments.map(a=>opt(a.id,a.label,selected)).join('');
  const tabs=[['ranking','Die meisten Regierungen'],['actors','Akteure'],['subjects','Rechtsgebiete'],['origins','Vorlagestaaten']];
  const controls=field('Gericht','bCourt',opt('','Beide Gerichte',state.bCourt||'')+['EuGH','EuG'].map(c=>opt(c,c,state.bCourt)).join(''))+
+ field('Akteure','bKind',opt('all','Alle Akteure',m.actorKind)+opt('governments','Nur Regierungen (ohne Kommission u. a.)',m.actorKind)+opt('institutions','Nur EU-Organe & Einrichtungen',m.actorKind))+
  field('Regierungen','bScope',opt('members','Mitgliedstaaten zum Urteilsdatum',state.bScope||'members')+opt('all','Alle Staaten',state.bScope))+
+ field('Vorlagebezug','bReferral',opt('','Alle Urteile',state.bReferral||'')+opt('with_origin','Mit bekanntem Vorlagestaat',state.bReferral))+
  field('Rechtsgebiet','bSubject',opt('','Alle Rechtsgebiete',state.bSubject||'')+data.subjects.map(s=>opt(s.code,s.label,state.bSubject)).join(''))+
  ['bFrom','bTo'].map((k,i)=>'<label>'+['Ab Jahr','Bis Jahr'][i]+'<input data-filter="'+k+'" type="number" min="1950" max="2100" value="'+escape(state[k]||'')+'"></label>').join('')+
  ((view==='subjects'||view==='origins')?field('Regierung','bActor',actorOptions):'')+
@@ -67,11 +74,19 @@ async function renderParticipation(state,change){
  ((view==='subjects'||view==='origins')?field('Sortierung','bSort',opt('count','Nach Anzahl',state.bSort||'count')+opt('rate','Nach Anteil',state.bSort)):'')+
  '<label>Suche<input aria-label="Suche" data-filter="bQuery" type="search" value="'+escape(state.bQuery||'')+'" placeholder="Akteur, Aktenzeichen oder Land"></label><button id="bReset">Zurücksetzen</button>';
  const issues=m.docs.filter(d=>d.status==='source_conflict').length,missing=m.docs.length-m.usable.length;
- host.innerHTML='<nav class="bTabs" aria-label="Beteiligungsauswertung">'+tabs.map(([v,l])=>'<button data-view="'+v+'" aria-pressed="'+(view===v)+'">'+l+'</button>').join('')+'</nav><div class="bFilters">'+controls+'</div><p class="note">Datenstand '+escape(data.asof)+' · '+n(m.docs.length)+' Urteile in der Auswahl · '+n(m.usable.length)+' auswertbare Texte · '+n(missing)+' ausgeschlossen oder ohne auswertbaren Text, darunter '+n(issues)+' mit Quellkonflikt. Ein gemeinsames Urteil zählt einmal.</p><div id="bResults"></div><section id="bEvidence" aria-live="polite"></section><details class="bMethod"><summary>Bezugsgrößen und Grenzen</summary><p>Gezählt werden ausdrücklich belegte Erklärungen. Kein erkannter Nachweis bedeutet keine festgestellte Nichtbeteiligung. Prozessparteien oder Streithelfer werden durch ihre Rolle allein nicht gezählt. Die Mitgliedschaft wird am Urteilsdatum eingeordnet; dieses kann vom Zeitpunkt der Erklärung abweichen. Frühere Gemeinschaften sind eingeschlossen. Drittstaaten und EU-Einrichtungen bleiben getrennt erkennbar.</p><p>Quoten teilen die Urteile mit Nachweis durch alle auswertbaren Urteile der jeweiligen Auswahl. Bei Mitgliedstaaten umfasst die Bezugsgröße nur die Mitgliedschaftszeit der Regierung. Rechtsgebiete und Vorlagestaaten können mehrfach zugeordnet sein; Zeilen summieren sich deshalb nicht zwingend zum Gesamtergebnis. Unbekannte Vorlagestaaten sind eine eigene Gruppe und belegen kein bestimmtes Verfahren. Rechtsgebietsmuster sind explorativ und können auf Fallzusammensetzung oder Textabdeckung beruhen.</p><p>Texte mit erkanntem Quellkonflikt werden ausgeschlossen. Fehlende Texte, Verweise und nicht auswertbare Texte bleiben in der Abdeckungszahl sichtbar.</p></details>';
+ const onlyGov=m.actorKind==='governments';
+ const kindNote=onlyGov?'Ohne EU-Organe und -Einrichtungen (z. B. Kommission, EDSA/EDPS)':m.actorKind==='institutions'?'Nur EU-Organe und -Einrichtungen':'Alle Akteure (inkl. EU-Organe und -Einrichtungen)';
+ const chartTitle=onlyGov?(state.bScope==='all'?'Beteiligungen je Staat':'Beteiligungen je Mitgliedstaat'):m.actorKind==='institutions'?'Beteiligungen je EU-Organ / -Einrichtung':'Beteiligungen je Akteur';
+ const query=(state.bQuery||'').toLocaleLowerCase('de');
+ const chartActors=m.actors.filter(a=>!query||a.label.toLocaleLowerCase('de').includes(query));
+ const chartMax=Math.max(1,...chartActors.map(a=>a.count));
+ const hasGov=chartActors.some(a=>a.kind==='government'),hasInst=chartActors.some(a=>a.kind!=='government');
+ const chartRowsHtml=chartActors.length?chartActors.map((a,i)=>'<button type="button" class="bBarRow" data-chart-actor="'+i+'" title="'+escape(a.label+': '+n(a.count)+' von '+n(a.denominator)+' Urteilen ('+rate(a.count,a.denominator)+')')+'"><span class="bBarLabel">'+escape(a.label)+'</span><span class="bBarTrack" aria-hidden="true"><span class="bBarFill '+(a.kind==='government'?'is-gov':'is-inst')+'" style="width:'+(a.count?Math.max(1,Math.min(100,100*a.count/chartMax)):0)+'%"></span></span><span class="bBarVal">'+n(a.count)+' · '+escape(rate(a.count,a.denominator))+'</span></button>').join(''):'<p class="note">Keine Akteure für diese Auswahl.</p>';
+ const chartPanel='<section class="bChartPanel" id="bChartPanel"><div class="topline"><h2>'+escape(chartTitle)+'</h2><div class="export-actions"><button type="button" class="bToggleBtn" id="bOnlyGovToggle" aria-pressed="'+onlyGov+'">'+(onlyGov?'Alle Akteure zeigen':'Kommission &amp; EU-Organe ausblenden')+'</button><button type="button" id="bExportSvg" title="Vektorgrafik, 180 mm breit"'+(!chartActors.length?' disabled':'')+'>SVG ↓</button><button type="button" id="bExportPng" title="180 mm breit, 300 dpi"'+(!chartActors.length?' disabled':'')+'>PNG ↓</button></div></div><p id="bExportStatus" class="note" role="status" hidden></p><p class="note">'+escape(kindNote)+(state.bReferral==='with_origin'?' · Nur Urteile mit bekanntem Vorlagestaat':'')+'. Klick auf einen Balken öffnet die Urteile und Jahreszahlen.</p><dl class="bChartKpis"><div><dt>Verfahren mit Beteiligung</dt><dd>'+n(m.participatedCount)+'</dd></div><div><dt>Auswertbare Urteile</dt><dd>'+n(m.usable.length)+'</dd></div><div><dt>Anteil mit Beteiligung</dt><dd>'+escape(rate(m.participatedCount,m.usable.length))+'</dd></div></dl>'+(hasGov&&hasInst?'<div class="bChartLegend" aria-hidden="true"><span><i style="background:#006b60"></i>Regierung / Mitgliedstaat</span><span><i style="background:#a74320"></i>EU-Organ / -Einrichtung</span></div>':'')+'<div class="bBarList" role="list" aria-label="'+escape(chartTitle)+'">'+chartRowsHtml+'</div></section>';
+ host.innerHTML='<nav class="bTabs" aria-label="Beteiligungsauswertung">'+tabs.map(([v,l])=>'<button data-view="'+v+'" aria-pressed="'+(view===v)+'">'+l+'</button>').join('')+'</nav><div class="bFilters">'+controls+'</div><p class="note">Datenstand '+escape(data.asof)+' · '+n(m.docs.length)+' Urteile in der Auswahl · '+n(m.usable.length)+' auswertbare Texte · '+n(m.participatedCount)+' mit Beteiligung ('+escape(rate(m.participatedCount,m.usable.length))+') · '+n(missing)+' ausgeschlossen oder ohne auswertbaren Text, darunter '+n(issues)+' mit Quellkonflikt. Ein gemeinsames Urteil zählt einmal.</p>'+chartPanel+'<div id="bResults"></div><section id="bEvidence" aria-live="polite"></section><details class="bMethod"><summary>Bezugsgrößen und Grenzen</summary><p>Gezählt werden ausdrücklich belegte Erklärungen. Kein erkannter Nachweis bedeutet keine festgestellte Nichtbeteiligung. Prozessparteien oder Streithelfer werden durch ihre Rolle allein nicht gezählt. Die Mitgliedschaft wird am Urteilsdatum eingeordnet; dieses kann vom Zeitpunkt der Erklärung abweichen. Frühere Gemeinschaften sind eingeschlossen. Drittstaaten und EU-Einrichtungen bleiben getrennt erkennbar.</p><p>Quoten teilen die Urteile mit Nachweis durch alle auswertbaren Urteile der jeweiligen Auswahl. Bei Mitgliedstaaten umfasst die Bezugsgröße nur die Mitgliedschaftszeit der Regierung. Rechtsgebiete und Vorlagestaaten können mehrfach zugeordnet sein; Zeilen summieren sich deshalb nicht zwingend zum Gesamtergebnis. Unbekannte Vorlagestaaten sind eine eigene Gruppe und belegen kein bestimmtes Verfahren. Rechtsgebietsmuster sind explorativ und können auf Fallzusammensetzung oder Textabdeckung beruhen.</p><p>Texte mit erkanntem Quellkonflikt werden ausgeschlossen. Fehlende Texte, Verweise und nicht auswertbare Texte bleiben in der Abdeckungszahl sichtbar.</p></details>';
  const conflicts=m.docs.filter(d=>d.status==='source_conflict');
  if(conflicts.length)host.querySelector('.bMethod').insertAdjacentHTML('beforeend','<h3>Ausgeschlossene Quellkonflikte</h3>'+conflicts.slice(0,100).map(d=>'<button class="bDoc" data-conflict="'+escape(d.id)+'">'+escape(d.date+' · '+(d.ecli||d.case_number))+'</button>').join(''));
  host.querySelectorAll('[data-conflict]').forEach(b=>b.onclick=()=>change({bDoc:b.dataset.conflict}));
- const query=(state.bQuery||'').toLocaleLowerCase('de');
  let rows,headers;
  const actorNames=d=>(d.actors||[]).map(id=>m.registry.get(id)?.label||id).join(', ');
  const country=code=>{if(code==='__unknown')return 'Unbekannt';try{return new Intl.DisplayNames(['de'],{type:'region'}).of(code)||code;}catch{return code;}};
@@ -86,6 +101,26 @@ async function renderParticipation(state,change){
  const set=p=>change({...p,bPage:'',bDoc:''});
  host.querySelectorAll('[data-filter]').forEach(el=>el.onchange=()=>set({[el.dataset.filter]:el.value}));
  host.querySelectorAll('[data-view]').forEach(el=>el.onclick=()=>set({bView:el.dataset.view}));
+ host.querySelector('#bOnlyGovToggle').onclick=()=>set({bKind:onlyGov?'all':'governments'});
+ const exportSpec=()=>({
+  title:chartTitle,
+  subtitle:[state.bCourt||'Beide Gerichte',state.bReferral==='with_origin'?'Mit bekanntem Vorlagestaat':'Alle Urteile',state.bSubject?(subjects.get(state.bSubject)||state.bSubject):'Alle Rechtsgebiete',(state.bFrom||state.bTo)?(state.bFrom||'…')+'–'+(state.bTo||'…'):''].filter(Boolean).join(' · '),
+  description:chartTitle+'. '+kindNote+'. Datenstand '+data.asof+'.',
+  filename:'lawdb-beteiligungen-'+(onlyGov?'mitgliedstaaten':m.actorKind==='institutions'?'institutionen':'akteure'),
+  stats:[{label:'Verfahren mit Beteiligung',value:n(m.participatedCount)},{label:'Auswertbare Urteile',value:n(m.usable.length)},{label:'Anteil mit Beteiligung',value:rate(m.participatedCount,m.usable.length)}],
+  rows:chartActors.map(a=>({label:a.label,kind:a.kind,count:a.count,rate:rate(a.count,a.denominator)})),
+  footnotes:['Filter: '+kindNote+(state.bScope==='all'?' · Alle Staaten':' · Mitgliedstaaten zum Urteilsdatum')+'.','Quelle: LawDB Discovery · Datenstand '+data.asof+' · Ein gemeinsames Urteil zählt einmal je Akteur.','Kein erkannter Nachweis bedeutet keine festgestellte Nichtbeteiligung.']
+ });
+ for(const [id,fmt] of [['#bExportSvg','svg'],['#bExportPng','png']]){
+  const btn=host.querySelector(id);
+  btn.onclick=async()=>{
+   const status=host.querySelector('#bExportStatus');
+   btn.disabled=true;status.hidden=false;status.textContent='Grafik wird vorbereitet …';
+   try{await LawDBChartExport.downloadBar(exportSpec(),fmt);status.textContent='Download vorbereitet · 180 mm'+(fmt==='png'?' · 300 dpi':' · Vektorgrafik');}
+   catch(err){status.textContent='Export fehlgeschlagen: '+err.message;}
+   finally{btn.disabled=false;}
+  };
+ }
  host.querySelector('#bReset').onclick=()=>change(Object.fromEntries(Participation.keys.map(k=>[k,''])));
  host.querySelector('#bPrev').onclick=()=>change({bPage:String(page-1)});host.querySelector('#bNext').onclick=()=>change({bPage:String(page+1)});
  host.querySelector('#bCsv').onclick=()=>{const blob=new Blob([Participation.csv([headers,...rows.map(r=>r.values)])],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='lawdb-beteiligungen-'+view+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
@@ -100,6 +135,8 @@ async function renderParticipation(state,change){
   }catch{panel.innerHTML='<p role="alert">Die Belege sind derzeit nicht abrufbar.</p>';}
  }
  function drill(documents,title){const panel=host.querySelector('#bEvidence');panel.innerHTML='<h2>'+escape(title)+'</h2><p>'+n(documents.length)+' Urteile mit Nachweis</p>'+documents.slice(0,100).map((d,i)=>'<button class="bDoc" data-doc="'+i+'">'+escape(d.date+' · '+(d.case_number||d.ecli))+'</button>').join('')+(documents.length>100?'<p>Die ersten 100 Urteile werden angezeigt. Zeitraum oder Rechtsgebiet eingrenzen.</p>':'');panel.querySelectorAll('[data-doc]').forEach(b=>b.onclick=()=>change({bDoc:String(documents[+b.dataset.doc].id)}));}
- host.querySelectorAll('[data-row]').forEach(el=>el.onclick=()=>{const r=slice[+el.dataset.row];if(r.doc)return change({bDoc:String(r.doc.id)});if(r.actor){const docs=m.usable.filter(d=>d.actors.includes(r.actor.id)&&(r.actor.kind!=='government'||state.bScope==='all'||Participation.member(r.actor,d.date)));drill(docs,r.actor.label);const years=new Map();docs.forEach(d=>years.set(d.date.slice(0,4),(years.get(d.date.slice(0,4))||0)+1));host.querySelector('#bEvidence').insertAdjacentHTML('afterbegin','<p>Nach Urteilsjahr: '+[...years].sort().map(([y,c])=>escape(y)+': '+n(c)).join(' · ')+'</p>');return;}const key=r.group.key;drill(m.base.filter(d=>d.actors.includes(m.actor.id)&&(view==='subjects'?(key==='__unknown'?!d.subjects.length:d.subjects.includes(key)):(key==='__unknown'?!d.referring_countries.length:d.referring_countries.includes(key)))),r.label);});
+ const showActorDrill=a=>{const docs=m.usable.filter(d=>d.actors.includes(a.id)&&(a.kind!=='government'||state.bScope==='all'||Participation.member(a,d.date)));drill(docs,a.label);const years=new Map();docs.forEach(d=>years.set(d.date.slice(0,4),(years.get(d.date.slice(0,4))||0)+1));host.querySelector('#bEvidence').insertAdjacentHTML('afterbegin','<p>Nach Urteilsjahr: '+[...years].sort().map(([y,c])=>escape(y)+': '+n(c)).join(' · ')+'</p>');};
+ host.querySelectorAll('[data-chart-actor]').forEach(el=>el.onclick=()=>showActorDrill(chartActors[+el.dataset.chartActor]));
+ host.querySelectorAll('[data-row]').forEach(el=>el.onclick=()=>{const r=slice[+el.dataset.row];if(r.doc)return change({bDoc:String(r.doc.id)});if(r.actor)return showActorDrill(r.actor);const key=r.group.key;drill(m.base.filter(d=>d.actors.includes(m.actor.id)&&(view==='subjects'?(key==='__unknown'?!d.subjects.length:d.subjects.includes(key)):(key==='__unknown'?!d.referring_countries.length:d.referring_countries.includes(key)))),r.label);});
  if(state.bDoc){const doc=m.docs.find(d=>String(d.id)===state.bDoc);if(doc)evidence(doc);}
 }
