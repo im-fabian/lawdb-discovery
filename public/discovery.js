@@ -8,10 +8,12 @@ const delta = ({before:[a,b], after:[c,d]}) => (c/d-a/b)*100;
 const diff = s => (delta(s)>0?'+':'') + decimal(delta(s)) + ' Pp.';
 const sum = rows => rows.reduce(([n,a,h],[x,y,z=0])=>[n+x,a+y,h+z],[0,0,0]);
 const searchText = value => String(value??'').trim().toLowerCase().replaceAll('ß','ss');
+const participationKeys=Participation.keys;
 const passageKeys=['pCourt','pSubject','pTopic','pSub','pKind','pBreadth','pIssue','pQuery','pDoc','pYear','pHit','pVersion'];
 let showPassages=false;
 function navigation(){
   $('nav').innerHTML=Object.entries(pages).filter(([k])=>k!=='passagen'||showPassages)
+    .sort(([a,[al]],[b,[bl]])=>a==='bericht'?-1:b==='bericht'?1:al.localeCompare(bl,'de'))
     .map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
 }
 async function checkPassages(){
@@ -23,6 +25,8 @@ async function checkPassages(){
   return showPassages;
 }
 const pages = {
+  personen:['Personen und Gerichte','Personen und Gerichte','Erkunde Vorlageherkunft, Spruchkörper, Berichterstatter und Generalanwälte sowie ihre amtlichen Rechtsgebiete.'],
+  beteiligung:['Beteiligungen','Regierungen und Institutionen vor Gericht','Erkunde ausdrücklich belegte Erklärungen in Urteilen: nach Regierung, Rechtsgebiet und Herkunft der Vorlage.'],
   bericht:['Überblick','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
   passagen:['Textstellen','Themen in einzelnen Textstellen','Erkunde die Argumentation innerhalb der Urteile. Hier erhält jede analysierte Textstelle eine eigene Zuordnung. Der Bereich „Themen“ zeigt die Einordnung ganzer Urteile.'],
@@ -35,6 +39,8 @@ let db, state, rows=[], selected;
 const path = options => {
   const p=new URLSearchParams();
   const params={...state,...options};
+  if(params.page!=='personen')for(const key of Persons.keys)delete params[key];
+  if(params.page!=='beteiligung')for(const key of participationKeys)delete params[key];
   if(params.page!=='passagen'){
     for(const key of passageKeys) delete params[key];
   }
@@ -89,28 +95,35 @@ function method() {
 }
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
-  const keys=[...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
+  const keys=[...Persons.keys,...participationKeys,...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
   document.title=title+' · LawDB Discovery';
   navigation();
+  const persons=state.page==='personen';
+  $('personen').hidden=!persons;
+  const participation=state.page==='beteiligung';
+  $('beteiligung').hidden=!participation;
   const passages=state.page==='passagen';
   $('passagen').hidden=!passages;
-  if(!db&&!passages){
+  if(!db&&!passages&&!participation&&!persons){
     $('content').hidden=true;
     $('status').hidden=false;
     return;
   }
   $('content').hidden=false;
   $('status').hidden=true;
-  const stamp=passages?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
+  const stamp=(passages||participation||persons)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
   $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
-  $('controls').hidden=$('grid').hidden=corpus||annual||passages;
+  $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation||persons;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;
-  atlas();
+  $('atlas').hidden=persons||participation||passages||!db;
+  if(persons)return renderPersons(state,change);
+  if(participation)return renderParticipation(state,change);
+  if(db)atlas();
   if(passages) return renderPassages(state);
   if(corpus) return method();
   if(annual) return renderYears(db,state,change);
@@ -248,7 +261,7 @@ function detail() {
   }
   const [n,a,b]=r.stats;
   const metadata=r.type==='Rechtsgebiet';
-  $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><button id="csv">CSV ↓</button></div><h2>'+esc(r.label)+'</h2>'+
+  $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><div class="export-actions"><button id="exportSvg" title="Vektorgrafik, 180 mm breit">SVG ↓</button><button id="exportPng" title="180 mm breit, 300 dpi">PNG ↓</button><button id="csv">CSV ↓</button></div></div><p id="exportStatus" class="note" role="status" hidden></p><h2>'+esc(r.label)+'</h2>'+
     '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
     '<div id="chart"></div>'+
     signals(r).map(s=>{
@@ -259,6 +272,16 @@ function detail() {
     '<details><summary>Quartalswerte anzeigen</summary>'+table(headers,r.quarters.map(([n,a,h],i)=>[db.quarters[i],num(n),num(a),num(h),pct(h,a)]).reverse())+'</details>'+
     (r.examples?.length?'<h3>Aus den Urteilen</h3>'+r.examples.map(example).join(''):'');
   chart(r);
+  for(const format of ['svg','png']) {
+    const button=$('export'+(format==='svg'?'Svg':'Png'));
+    button.onclick=async()=>{
+      const status=$('exportStatus');
+      button.disabled=true; status.hidden=false; status.textContent='Grafik wird vorbereitet …';
+      try { await LawDBChartExport.download(r,db,signals(r),format); status.textContent='Download vorbereitet · 180 mm'+(format==='png'?' · 300 dpi':' · Vektorgrafik'); }
+      catch(error) { status.textContent='Export fehlgeschlagen: '+error.message; }
+      finally { button.disabled=false; }
+    };
+  }
   $('csv').onclick=()=>{
     const csv=[headers.slice(0,4),...r.quarters.map((v,i)=>[db.quarters[i],...v])].map(row=>row.join(';')).join('\r\n');
     const link=document.createElement('a');
@@ -315,14 +338,14 @@ async function load(){
       r.signals??=[];
     });
     db=data;
-    if(state.page==='passagen') return;
+    if(['passagen','beteiligung','personen'].includes(state.page)) return;
     $('content').hidden=false;
     render();
     $('status').hidden=true;
   }catch(error){
     db=null;
-    $('content').hidden=state.page!=='passagen';
-    $('status').hidden=state.page==='passagen';
+    $('content').hidden=!['passagen','beteiligung','personen'].includes(state.page);
+    $('status').hidden=['passagen','beteiligung','personen'].includes(state.page);
     $('status').innerHTML='Derzeit sind keine Daten abrufbar. <a href="">Erneut laden</a>';
     console.error(error);
   }

@@ -1,0 +1,39 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const P=require('../public/beteiligung.js');
+const actors=[{id:'DE',label:'Deutschland',kind:'government',country_code:'DE',eu_from:'1952-07-23'},{id:'GB',label:'Vereinigtes Königreich',kind:'government',country_code:'GB',eu_from:'1973-01-01',eu_to:'2020-02-01'},{id:'NO',label:'Norwegen',kind:'government',country_code:'NO',eu_from:null},{id:'COM',label:'Kommission',kind:'eu_institution'}];
+const doc=(id,date,ids,subjects=['A'],origins=['FR'],status='analysed')=>({id,date,actors:ids,subjects,referring_countries:origins,status,court:'EuGH'});
+const data={actors,subjects:[],documents:[doc(1,'2019-01-01',['DE','GB','NO','COM'],['A','A','B'],['FR','FR','DE']),doc(2,'2021-01-01',['GB','COM']),doc(3,'2021-02-01',[],[],[]),doc(4,'2021-02-01',['DE'],['A'],['DE'],'source_conflict'),doc(5,'2021-03-01',[],['A'],['FR'],'missing')]};
+test('ranking respects historical membership, deduplicates actors, retains institutional counts',()=>{let m=P.model(data,{});assert.deepEqual(m.rank.map(d=>[d.id,d.count]),[[1,2]]);assert.equal(m.actors.find(a=>a.id==='COM').count,2);assert.equal(m.actors.find(a=>a.id==='GB').denominator,1);assert.equal(P.model(data,{bScope:'all'}).rank[0].count,3);assert.equal(P.member(actors[1],'2020-02-01'),false);});
+test('subject and origin denominators exclude bad sources and deduplicate assignments; unknown separate',()=>{let m=P.model(data,{bActor:'DE'});assert.equal(m.usable.length,3);assert.deepEqual(m.subject.find(g=>g.key==='A'),{key:'A',count:1,denominator:2});assert.deepEqual(m.subject.find(g=>g.key==='__unknown'),{key:'__unknown',count:0,denominator:1});assert.equal(m.origins.find(g=>g.key==='FR').denominator,2);assert.equal(m.origins.find(g=>g.key==='__unknown').denominator,1);assert.deepEqual(P.model(data,{bActor:'DE',bCountry:'own'}).origins.map(g=>g.key),['DE']);assert.deepEqual(P.model(data,{bActor:'DE',bCountry:'other'}).origins.map(g=>g.key),['FR']);});
+test('membership applies equally to government subject denominators and positives',()=>{let m=P.model(data,{bActor:'GB'});assert.equal(m.base.length,1);assert.equal(m.subject.find(g=>g.key==='A').count,1);assert.equal(m.subject.find(g=>g.key==='A').denominator,1);});
+test('CSV prevents formula execution and quotes cells',()=>{assert.equal(P.csv([['=SUM(A1)','a"b','a;b']]),'\ufeff"\'=SUM(A1)";"a""b";"a;b"');});
+test('participation bootstraps despite legacy fetch failure and navigation clears its filters',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const elements=new Map(),rendered=[],requests=[];
+ const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,innerHTML:'',textContent:''});return elements.get(id);};
+ const location={hash:'#page=beteiligung&bActor=DE&bScope=all&bSort=rate'};
+ const context=vm.createContext({Participation:P,Persons:require('../public/personen.js'),URLSearchParams,location,
+  document:{getElementById:element,title:''},
+  history:{replaceState:(_a,_b,url)=>{location.hash=url;}},
+  window:{addEventListener:()=>{}},console:{error:()=>{}},
+  fetch:async url=>{requests.push(url);throw Error('legacy data unavailable');},
+  renderParticipation:state=>rendered.push({...state})
+ });
+ vm.runInContext(fs.readFileSync(require.resolve('../public/discovery.js'),'utf8'),context);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.ok(requests.includes('data/latest.json'));
+ assert.equal(rendered[0].bActor,'DE');
+ assert.equal(element('content').hidden,false);
+ assert.equal(element('status').hidden,true);
+ assert.equal(element('beteiligung').hidden,false);
+ vm.runInContext("change({bActor:'GB'})",context);
+ assert.equal(rendered.at(-1).bActor,'GB');
+ assert.equal(new URLSearchParams(location.hash.slice(1)).get('bScope'),'all');
+ vm.runInContext("change({page:'jahre'})",context);
+ const params=new URLSearchParams(location.hash.slice(1));
+ assert.equal(params.get('page'),'jahre');
+ for(const key of P.keys)assert.equal(params.has(key),false);
+ assert.equal(element('beteiligung').hidden,true);
+});
+test('applicable member states with zero detected observations remain visible',()=>{const d={...data,actors:[...actors,{id:'ES',label:'Spanien',kind:'government',eu_from:'1986-01-01',country_code:'ES'}]};const es=P.model(d,{}).actors.find(a=>a.id==='ES');assert.equal(es.count,0);assert.equal(es.denominator,3);const eca={id:'ECA',label:'Europäischer Rechnungshof',kind:'eu_institution'};const none=P.model({...data,actors:[...actors,eca],documents:[]},{});assert.equal(none.actors.find(a=>a.id==='ECA').count,0);assert.equal(none.actors.find(a=>a.id==='ECA').denominator,0);assert.equal(none.actors.some(a=>a.kind==='government'),false);assert.match(P.csv([['  =SUM(A1)']]),/"'  =SUM/);});
+test('small positive shares remain visible and specialty rows can sort by rate',()=>{assert.equal(P.formatRate(2,14490),'<0,1 %');assert.equal(P.formatRate(0,14490),'0 %');assert.equal(P.formatRate(1,0),'–');const m=P.model(data,{bActor:'DE',bSort:'rate'});assert.equal(m.subject[0].key,'B');assert.ok(P.keys.includes('bSort'));});
