@@ -12,7 +12,7 @@ test('participation bootstraps despite legacy fetch failure and navigation clear
  const elements=new Map(),rendered=[],requests=[];
  const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,innerHTML:'',textContent:''});return elements.get(id);};
  const location={hash:'#page=beteiligung&bActor=DE&bScope=all&bSort=rate'};
- const context=vm.createContext({Participation:P,URLSearchParams,location,
+ const context=vm.createContext({Participation:P,Persons:require('../public/personen.js'),URLSearchParams,location,
   document:{getElementById:element,title:''},
   history:{replaceState:(_a,_b,url)=>{location.hash=url;}},
   window:{addEventListener:()=>{}},console:{error:()=>{}},

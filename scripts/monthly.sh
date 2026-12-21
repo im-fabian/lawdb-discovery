@@ -39,6 +39,8 @@ umask 022
 
 # Observations has its own private stream and shares the job lock.
 flock -u 9
+personen_status=0
+scripts/personen.sh || personen_status=$?
 observations_status=0
 scripts/observations.sh || observations_status=$?
 
@@ -52,6 +54,10 @@ if (( observations_status != 0 )); then
 fi
 if (( passages_status != 0 )); then
     echo "Textstellenanalyse fehlgeschlagen (Status $passages_status)." >&2
+fi
+if (( personen_status != 0 )); then
+    echo "Personen-Auswertung fehlgeschlagen (Status $personen_status); bisherige Daten bleiben erhalten." >&2
+    exit "$personen_status"
 fi
 if (( observations_status != 0 )); then exit "$observations_status"; fi
 exit "$passages_status"

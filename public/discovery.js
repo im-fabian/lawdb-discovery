@@ -13,6 +13,7 @@ const passageKeys=['pCourt','pSubject','pTopic','pSub','pKind','pBreadth','pIssu
 let showPassages=false;
 function navigation(){
   $('nav').innerHTML=Object.entries(pages).filter(([k])=>k!=='passagen'||showPassages)
+    .sort(([a,[al]],[b,[bl]])=>a==='bericht'?-1:b==='bericht'?1:al.localeCompare(bl,'de'))
     .map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
 }
 async function checkPassages(){
@@ -24,6 +25,7 @@ async function checkPassages(){
   return showPassages;
 }
 const pages = {
+  personen:['Personen und Gerichte','Personen und Gerichte','Erkunde Vorlageherkunft, Spruchkörper, Berichterstatter und Generalanwälte sowie ihre amtlichen Rechtsgebiete.'],
   beteiligung:['Beteiligungen','Regierungen und Institutionen vor Gericht','Erkunde ausdrücklich belegte Erklärungen in Urteilen: nach Regierung, Rechtsgebiet und Herkunft der Vorlage.'],
   bericht:['Überblick','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
@@ -37,6 +39,7 @@ let db, state, rows=[], selected;
 const path = options => {
   const p=new URLSearchParams();
   const params={...state,...options};
+  if(params.page!=='personen')for(const key of Persons.keys)delete params[key];
   if(params.page!=='beteiligung')for(const key of participationKeys)delete params[key];
   if(params.page!=='passagen'){
     for(const key of passageKeys) delete params[key];
@@ -92,30 +95,33 @@ function method() {
 }
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
-  const keys=[...participationKeys,...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
+  const keys=[...Persons.keys,...participationKeys,...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
   document.title=title+' · LawDB Discovery';
   navigation();
+  const persons=state.page==='personen';
+  $('personen').hidden=!persons;
   const participation=state.page==='beteiligung';
   $('beteiligung').hidden=!participation;
   const passages=state.page==='passagen';
   $('passagen').hidden=!passages;
-  if(!db&&!passages&&!participation){
+  if(!db&&!passages&&!participation&&!persons){
     $('content').hidden=true;
     $('status').hidden=false;
     return;
   }
   $('content').hidden=false;
   $('status').hidden=true;
-  const stamp=(passages||participation)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
+  const stamp=(passages||participation||persons)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
   $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
-  $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation;
+  $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation||persons;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;
-  $('atlas').hidden=participation||passages||!db;
+  $('atlas').hidden=persons||participation||passages||!db;
+  if(persons)return renderPersons(state,change);
   if(participation)return renderParticipation(state,change);
   if(db)atlas();
   if(passages) return renderPassages(state);
@@ -332,14 +338,14 @@ async function load(){
       r.signals??=[];
     });
     db=data;
-    if(['passagen','beteiligung'].includes(state.page)) return;
+    if(['passagen','beteiligung','personen'].includes(state.page)) return;
     $('content').hidden=false;
     render();
     $('status').hidden=true;
   }catch(error){
     db=null;
-    $('content').hidden=!['passagen','beteiligung'].includes(state.page);
-    $('status').hidden=['passagen','beteiligung'].includes(state.page);
+    $('content').hidden=!['passagen','beteiligung','personen'].includes(state.page);
+    $('status').hidden=['passagen','beteiligung','personen'].includes(state.page);
     $('status').innerHTML='Derzeit sind keine Daten abrufbar. <a href="">Erneut laden</a>';
     console.error(error);
   }

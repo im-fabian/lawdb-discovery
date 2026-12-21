@@ -63,6 +63,12 @@ class FullObservationsTest(unittest.TestCase):
             self.assertEqual(index['coverage']['EuGH']['analysed'],1)
 
     def test_observations_failure_does_not_skip_scheduled_passages(self):
+        self.check_independent_jobs(personen_status=0, observations_status=23, expected_status=23)
+
+    def test_personen_failure_does_not_skip_observations_or_scheduled_passages(self):
+        self.check_independent_jobs(personen_status=17, observations_status=0, expected_status=17)
+
+    def check_independent_jobs(self, personen_status, observations_status, expected_status):
         import os
         import shutil
         import subprocess
@@ -74,14 +80,16 @@ class FullObservationsTest(unittest.TestCase):
             (scripts/'monthly.sh').write_text(script.read_text().replace('exec > >(tee "$D/logs/latest.log") 2>&1','exec > "$D/logs/latest.log" 2>&1'))
             home=root/'private';(home/'venv/bin').mkdir(parents=True)
             fakebin=root/'bin';fakebin.mkdir()
-            commands={home/'venv/bin/python': '#!/bin/bash\nif [[ "$*" == "-m discovery.resources" ]]; then echo 1; fi\nexit 0\n',fakebin/'flock':'#!/bin/bash\nexit 0\n',fakebin/'date':'#!/bin/bash\ncase "$*" in +%H) echo 03;; *) echo 2026-12-20;; esac\n',scripts/'observations.sh':'#!/bin/bash\nexit 23\n',scripts/'passages.sh':'#!/bin/bash\necho reached > "'+str(root/'passages-ran')+'"\nexit 0\n'}
+            commands={home/'venv/bin/python': '#!/bin/bash\nif [[ "$*" == "-m discovery.resources" ]]; then echo 1; fi\nexit 0\n',fakebin/'flock':'#!/bin/bash\nexit 0\n',fakebin/'date':'#!/bin/bash\ncase "$*" in +%H) echo 03;; *) echo 2026-12-20;; esac\n',scripts/'personen.sh':'#!/bin/bash\nexit '+str(personen_status)+'\n',scripts/'observations.sh':'#!/bin/bash\necho reached > "'+str(root/'observations-ran')+'"\nexit '+str(observations_status)+'\n',scripts/'passages.sh':'#!/bin/bash\necho reached > "'+str(root/'passages-ran')+'"\nexit 0\n'}
             for path,content in commands.items():
                 path.write_text(content.replace('\\n', '\n'));path.chmod(0o755)
             env=dict(os.environ,DISCOVERY_HOME=str(home),DISCOVERY_SEMANTIC='1',PATH=str(fakebin)+os.pathsep+os.environ['PATH'])
             result=subprocess.run(['bash',str(scripts/'monthly.sh'),'--scheduled'],env=env,text=True,capture_output=True)
-            self.assertEqual(result.returncode,23,result.stdout+result.stderr+((home/'logs/latest.log').read_text() if (home/'logs/latest.log').exists() else 'NO LOG'))
+            self.assertEqual(result.returncode,expected_status,result.stdout+result.stderr+((home/'logs/latest.log').read_text() if (home/'logs/latest.log').exists() else 'NO LOG'))
             self.assertTrue((root/'passages-ran').exists())
-            self.assertIn('Erklärungsanalyse fehlgeschlagen',(home/'logs/latest.log').read_text())
+            self.assertTrue((root/'observations-ran').exists())
+            expected_message = 'Personen-Auswertung fehlgeschlagen' if personen_status else 'Erklärungsanalyse fehlgeschlagen'
+            self.assertIn(expected_message,(home/'logs/latest.log').read_text())
 
     def test_publish_under_private_umask_exposes_only_derived_files(self):
         import os
