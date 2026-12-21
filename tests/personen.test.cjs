@@ -39,3 +39,18 @@ test('persons bootstraps without legacy data, navigation sorts and clears role f
  vm.runInContext("change({nActor:'s'})",context);assert.equal(rendered.at(-1).nActor,'s');
  vm.runInContext("change({page:'jahre'})",context);const params=new URLSearchParams(location.hash.slice(1));for(const key of Persons.keys)assert.equal(params.has(key),false);assert.equal(element('personen').hidden,true);
 });
+test('all people remain individual and ordered by first and last observed year',()=>{
+ const rows=Array.from({length:12},(_,i)=>({id:'p'+i,label:'Person '+i,years:{[2000+i]:i+1},count:i+1})).reverse();
+ const series=Persons.series('rapporteurs',rows);
+ assert.equal(series.length,12);assert.deepEqual(series.map(s=>s.id),Array.from({length:12},(_,i)=>'p'+i));
+ assert.ok(series.every(s=>s.id&&s.color));
+ const tied=[{id:'b',label:'B',years:{2000:1,2002:1}},{id:'a',label:'A',years:{2000:1,2001:1}}];
+ assert.deepEqual(Persons.temporal(tied).map(r=>r.id),['a','b']);
+});
+test('year legend excludes inactive people and ranks actual annual counts',()=>{
+ const rows=[{id:'old',label:'Old',years:{1990:12}},{id:'a',label:'A',years:{2020:2}},{id:'b',label:'B',years:{2020:4}}];
+ assert.deepEqual(Persons.activeYear(rows,'2020').map(r=>r.id),['b','a']);
+ assert.deepEqual(Persons.activeYear(rows,'2000'),[]);
+ assert.equal(Persons.series('advocates_general',rows)[0].color,Persons.series('advocates_general',rows.slice(0,1))[0].color);
+ assert.equal(Persons.color('rapporteurs','a'),Persons.color('rapporteurs','a'));
+});

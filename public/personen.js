@@ -3,6 +3,15 @@ const Persons=(()=>{
  const keys=['nCourt','nSubject','nFrom','nTo','nGroup','nActor'];
  const unique=a=>[...new Set(a||[])];
  const dimensions=['referring_countries','chambers','rapporteurs','advocates_general'];
+ const peopleKeys=['rapporteurs','advocates_general'];
+ const temporal=rows=>rows.slice().sort((a,b)=>Math.min(...Object.keys(a.years))-Math.min(...Object.keys(b.years))||Math.max(...Object.keys(a.years))-Math.max(...Object.keys(b.years))||a.label.localeCompare(b.label,'de'));
+ const activeYear=(rows,year)=>rows.filter(r=>r.years[year]>0).sort((a,b)=>b.years[year]-a.years[year]||a.label.localeCompare(b.label,'de'));
+ const color=(key,id)=>{
+  let hash=2166136261;
+  for(const c of key+':'+id)hash=Math.imul(hash^c.codePointAt(0),16777619);
+  return 'hsl('+((hash>>>0)%360)+' 58% 38%)';
+ };
+ const series=(key,rows)=>(peopleKeys.includes(key)?temporal(rows):rows).map(r=>({...r,color:color(key,r.id)}));
  function model(data,state={}){
   data={...data,...data.registries};
   const docs=data.documents.filter(d=>(!state.nCourt||d.court===state.nCourt)&&(!state.nSubject||(d.subjects||[]).includes(state.nSubject))&&(!state.nFrom||d.date.slice(0,4)>=state.nFrom)&&(!state.nTo||d.date.slice(0,4)<=state.nTo));
@@ -28,7 +37,7 @@ const Persons=(()=>{
   return {docs,years,groups,subjectRows};
  }
  const csv=rows=>'\ufeff'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^[\s]*[=+\-@]|^[\t\r\n]/,"'$&").replaceAll('"','""')+'"').join(';')).join('\r\n');
- return {keys,dimensions,model,csv};
+ return {keys,dimensions,model,csv,temporal,activeYear,color,series};
 })();
 if(typeof module!=='undefined')module.exports=Persons;
 let personsData,personsPromise,personsToken=0,personsObserver;
@@ -55,41 +64,45 @@ async function renderPersons(state,change){
  const actors=m.groups(group),actor=actors.find(a=>a.id===state.nActor)||actors[0];
  const controls=field('Gericht','nCourt',opt('','Beide Gerichte',state.nCourt||'')+['EuGH','EuG'].map(c=>opt(c,c,state.nCourt)).join(''))+field('Rechtsgebiet','nSubject',opt('','Alle Rechtsgebiete',state.nSubject||'')+(data.subjects||[]).map(s=>opt(s.id,s.label,state.nSubject)).join(''))+['nFrom','nTo'].map((k,i)=>'<label>'+['Ab Jahr','Bis Jahr'][i]+'<input type="number" min="1950" max="2100" data-filter="'+k+'" value="'+esc(state[k]||'')+'"></label>').join('');
  host.innerHTML=(data.warnings?.length?'<p role="status" class="note">'+data.warnings.map(w=>esc(typeof w==='string'?w:JSON.stringify(w))).join(' · ')+'</p>':'')+'<div class="yearFilters">'+controls+'<button id="nReset">Zurücksetzen</button></div><p class="note">Datenstand '+esc(data.asof)+'. '+num(m.docs.length)+' Urteile in der Auswahl. Die Angaben stammen aus den verknüpften Verfahren; sie belegen keine gesondert geprüfte Besetzung jedes Urteils. Ein gemeinsames Urteil zählt einmal je Zuordnung, auch bei verbundenen Verfahren. Die Jahresachse zeigt das Entscheidungsjahr, nicht das Eingangsjahr der Vorlage. Fehlende Angaben werden nicht ergänzt.</p>'+
- Persons.dimensions.map(k=>'<section class="personPanel" id="n-'+k+'"><div class="topline"><h2>'+labels[k]+'</h2><button data-csv="'+k+'">CSV ↓</button></div><p class="note" data-coverage></p><div class="personGraph"></div><div class="personLegend"></div><div class="yearStep"><button data-prev aria-label="Vorheriges Jahr">←</button><strong data-current></strong><button data-next aria-label="Nächstes Jahr">→</button></div><div data-values aria-live="polite"></div><details><summary>Alle Jahreszahlen als Tabelle</summary><div data-table></div></details></section>').join('')+
+ Persons.dimensions.map(k=>'<section class="personPanel" id="n-'+k+'"><div class="topline"><h2>'+labels[k]+'</h2><button data-csv="'+k+'">CSV ↓</button></div><p class="note" data-coverage></p><div class="personGraph"></div><div class="personLegend"></div><div class="yearStep"><button data-prev aria-label="Vorheriges Jahr">←</button><label>Jahr<select data-year aria-label="Jahr auswählen"></select></label><button data-next aria-label="Nächstes Jahr">→</button></div><div data-values aria-live="polite"></div><details><summary>Alle Jahreszahlen als Tabelle</summary><div data-table></div></details></section>').join('')+
  '<section class="personPanel"><div class="topline"><h2>Gerichte mit den meisten Vorlagen</h2><button data-csv="referring_courts">CSV ↓</button></div><p class="note">Urteile mit mindestens einer Vorlage des Gerichts; verbundene Verfahren zählen je Gericht einmal. Alle erfassten Gerichte, nach Zahl absteigend.</p><div id="nCourts"></div></section>'+
  '<section class="personPanel"><h2>Rechtsgebiete und Zuordnungen</h2><div class="yearFilters">'+field('Vergleich nach','nGroup',['advocates_general','rapporteurs','chambers'].map(k=>opt(k,labels[k],group)).join(''))+field('Person / Kammer','nActor',actors.map(a=>opt(a.id,a.label+(a.nationality?' ('+a.nationality+')':''),actor?.id)).join(''))+'</div><p class="note">Anteil eines Rechtsgebiets an allen Urteilen der gewählten Person oder Kammer gegenüber dem Anteil in der gefilterten Auswahl mit Angaben zur selben Rolle. Mehrfachzuordnungen sind möglich. Diese beschreibenden Anteile zeigen keine kausale Spezialisierung; Amtszeiten, Gericht, Fallmix und fehlende Angaben können Unterschiede erklären.</p><button data-csv="subjects">CSV ↓</button><div id="nSubjects"></div></section>';
  host.querySelectorAll('[data-filter]').forEach(el=>el.onchange=()=>{const patch={[el.dataset.filter]:el.value};if(el.dataset.filter==='nGroup')patch.nActor='';if(el.dataset.filter==='nFrom'&&state.nTo&&el.value>state.nTo)patch.nTo=el.value;if(el.dataset.filter==='nTo'&&state.nFrom&&el.value<state.nFrom)patch.nFrom=el.value;change(patch)});
  host.querySelector('#nReset').onclick=()=>change(Object.fromEntries(Persons.keys.map(k=>[k,''])));
  const csvRows={};
- const color=i=>['#006b60','#b44b20','#5751ad','#aa3269','#386db0','#897000','#477525','#295156','#888'][i];
  const plots=[];
  for(const key of Persons.dimensions){
-  const panel=host.querySelector('#n-'+key),all=m.groups(key),covered=m.docs.filter(d=>d[key]?.length).length;
+  const panel=host.querySelector('#n-'+key),all=Persons.series(key,m.groups(key)),covered=m.docs.filter(d=>d[key]?.length).length;
   const years=m.years.length?Array.from({length:+m.years.at(-1)-(+m.years[0])+1},(_,i)=>String(+m.years[0]+i)):[];
-  const top=all.slice(0,8),rest=all.slice(8);
-  const series=top.map((r,i)=>({...r,color:color(i)}));
-  if(rest.length)series.push({label:'Weitere Zuordnungen ('+rest.length+')',color:color(8),years:Object.fromEntries(years.map(y=>[y,rest.reduce((s,r)=>s+(r.years[y]||0),0)]))});
-  panel.querySelector('[data-coverage]').textContent=num(covered)+' / '+num(m.docs.length)+' Urteile mit Angaben ('+pct(covered,m.docs.length)+'). '+num(m.docs.length-covered)+' ohne Angaben. Die acht häufigsten Zuordnungen im gewählten Zeitraum erscheinen einzeln; weitere sind zusammengefasst. Stapelhöhen zählen Zuordnungen, Mehrfachzuordnungen können die Zahl der Urteile übersteigen.';
+  const series=all;
+  panel.querySelector('[data-coverage]').textContent=num(covered)+' / '+num(m.docs.length)+' Urteile mit Angaben ('+pct(covered,m.docs.length)+'). '+num(m.docs.length-covered)+' ohne Angaben. Alle Zuordnungen erscheinen einzeln. Legende und Jahreswerte zeigen nur Zuordnungen mit Fällen im gewählten Jahr. Richter und Generalanwälte sind in Grafik und Tabelle nach ihrem ersten erfassten Falljahr im gewählten Zeitraum geordnet; dies beschreibt keine Amtszeiten. Stapelhöhen zählen Zuordnungen, Mehrfachzuordnungen können die Zahl der Urteile übersteigen.';
   csvRows[key]=[['Zuordnung','Nationalität',...years],...all.map(r=>[r.label,r.nationality,...years.map(y=>r.years[y]||0)])];
   panel.querySelector('[data-table]').innerHTML=table(csvRows[key][0],csvRows[key].slice(1));
-  panel.querySelector('.personLegend').innerHTML=series.map(s=>'<span><i style="background:'+s.color+'"></i>'+esc(s.label+(s.nationality?' ('+s.nationality+')':''))+'</span>').join('');
+  const yearSelect=panel.querySelector('[data-year]');
+  yearSelect.innerHTML=years.map(y=>opt(y,y,years.at(-1))).join('');
+  yearSelect.disabled=!years.length;
+  const personal=['rapporteurs','advocates_general'].includes(key);
+  panel.querySelector('.personLegend').hidden=personal;
   const graph=panel.querySelector('.personGraph');
   let selectedYear=years.length-1;
   const showYear=index=>{
    selectedYear=Math.max(0,Math.min(years.length-1,index));
-   panel.querySelector('[data-current]').textContent=years[selectedYear]||'Keine Jahreswerte';
+   yearSelect.value=years[selectedYear]||'';
+   const active=Persons.activeYear(series,years[selectedYear]);
+   panel.querySelector('.personLegend').innerHTML=active.map(s=>'<span><i style="background:'+s.color+'"></i>'+esc(s.label+(s.nationality?' ('+s.nationality+')':''))+'</span>').join('');
    panel.querySelector('[data-prev]').disabled=selectedYear<=0;panel.querySelector('[data-next]').disabled=selectedYear>=years.length-1;
-   panel.querySelector('[data-values]').innerHTML=series.map(s=>'<div class="yrItem"><i style="background:'+s.color+'"></i><span>'+esc(s.label)+'</span><b>'+num(s.years[years[selectedYear]]||0)+'</b></div>').join('');
+   panel.querySelector('[data-values]').innerHTML=(personal?'<p class="note">Nur Personen mit Urteilen im gewählten Jahr.</p>':'')+(active.length?active.map(s=>'<div class="yrItem"><i style="background:'+s.color+'"></i><span>'+esc(s.label+(s.nationality?' ('+s.nationality+')':''))+'</span><b>'+num(s.years[years[selectedYear]])+'</b></div>').join(''):'<p class="note">Keine Zuordnungen mit Fällen in diesem Jahr.</p>');
   };
+  yearSelect.onchange=()=>showYear(years.indexOf(yearSelect.value));
   panel.querySelector('[data-prev]').onclick=()=>showYear(selectedYear-1);panel.querySelector('[data-next]').onclick=()=>showYear(selectedYear+1);
   graph.tabIndex=0;graph.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();showYear(selectedYear+(e.key==='ArrowLeft'?-1:1))}};
   const plot=()=>{
-   if(!years.length){graph.innerHTML='<p>Keine Urteile in dieser Auswahl.</p>';return;}
+   if(!years.length){graph.innerHTML='<p>Keine Urteile in dieser Auswahl.</p>';showYear(0);return;}
    const w=Math.max(320,graph.clientWidth),left=52,h=245,step=(w-left-12)/years.length;
    const peak=Math.max(1,...years.map(y=>series.reduce((s,r)=>s+(r.years[y]||0),0))),tick=Math.ceil(peak/4),scale=220/(4*tick);
    let svg='<svg width="100%" viewBox="0 0 '+w+' 280" role="img" aria-label="'+esc(labels[key])+' nach Entscheidungsjahr">';
    for(let j=0;j<=4;j++)svg+='<path d="M'+left+' '+(h-j*tick*scale)+'H'+w+'" stroke="#d4dad7"/><text x="46" y="'+(h-j*tick*scale+4)+'" text-anchor="end">'+num(j*tick)+'</text>';
-   years.forEach((y,i)=>{let top=h;for(const r of series){const n=r.years[y]||0,height=n*scale;top-=height;svg+='<rect x="'+(left+i*step+step*.1)+'" y="'+top+'" width="'+step*.8+'" height="'+height+'" fill="'+r.color+'"><title>'+esc(y+' · '+r.label+': '+n)+'</title></rect>';}if(i%Math.max(1,Math.ceil(56/step))===0||i===years.length-1)svg+='<text x="'+(left+(i+.5)*step)+'" y="267" text-anchor="middle">'+y+'</text>';});
+   years.forEach((y,i)=>{let top=h;for(const r of series){const n=r.years[y]||0;if(!n)continue;const height=n*scale;top-=height;svg+='<rect x="'+(left+i*step+step*.1)+'" y="'+top+'" width="'+step*.8+'" height="'+height+'" fill="'+r.color+'"><title>'+esc(y+' · '+r.label+': '+n)+'</title></rect>';}if(i%Math.max(1,Math.ceil(56/step))===0||i===years.length-1)svg+='<text x="'+(left+(i+.5)*step)+'" y="267" text-anchor="middle">'+y+'</text>';});
    graph.innerHTML=svg+'</svg>';
    graph.onpointerdown=e=>showYear(Math.floor(((e.clientX-graph.getBoundingClientRect().left)*w/graph.getBoundingClientRect().width-left)/step));
    showYear(selectedYear);
