@@ -10,13 +10,15 @@
 #beteiligung .bChartLegend span{display:inline-flex;align-items:center;gap:.4rem}
 #beteiligung .bChartLegend i{width:12px;height:12px;border-radius:2px;display:inline-block}
 #beteiligung .bToggleBtn[aria-pressed=true]{background:#006b60;color:#fff;border-color:#006b60}
-#beteiligung .bBarList{display:flex;flex-direction:column;gap:.35rem;margin:.75rem 0}
-#beteiligung .bBarRow{display:grid;grid-template-columns:minmax(120px,220px) minmax(80px,1fr) minmax(90px,auto);gap:.65rem;align-items:center;border:0;background:transparent;padding:.25rem .4rem;text-align:left;width:100%;border-radius:3px;color:#162d36;font:inherit}
-#beteiligung .bBarRow:hover,#beteiligung .bBarRow:focus-visible{background:#eef3ef;outline-offset:1px}
-#beteiligung .bBarLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.92rem}
-#beteiligung .bBarTrack{display:block;height:14px;background:#eef3ef;border-radius:2px;overflow:hidden}
-#beteiligung .bBarFill{display:block;height:100%;border-radius:2px}
-#beteiligung .bBarFill.is-gov{background:#006b60}
-#beteiligung .bBarFill.is-inst{background:#a74320}
-#beteiligung .bBarVal{font-size:.86rem;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;color:#162d36}
-@media(max-width:600px){#beteiligung .bBarRow{grid-template-columns:minmax(95px,135px) minmax(60px,1fr) auto;gap:.4rem}#beteiligung .bBarLabel,#beteiligung .bBarVal{font-size:.82rem}}
+#beteiligung .bColScroll{overflow-x:auto;padding-bottom:.5rem}
+#beteiligung .bColChart{display:flex;align-items:flex-end;gap:.35rem;min-width:max-content;padding:1.25rem .25rem .25rem}
+#beteiligung .bColItem{display:flex;flex-direction:column;align-items:center;width:30px;flex:0 0 30px;border:0;background:transparent;padding:0;cursor:pointer;color:#162d36;font:inherit;border-radius:3px}
+#beteiligung .bColItem:hover,#beteiligung .bColItem:focus-visible{background:#eef3ef;outline-offset:1px}
+#beteiligung .bColVal{font-size:.68rem;font-variant-numeric:tabular-nums;color:#162d36;margin-bottom:.25rem;white-space:nowrap}
+#beteiligung .bColTrack{display:flex;align-items:flex-end;justify-content:center;width:20px;height:210px;border-bottom:1px solid #8fa3a0}
+#beteiligung .bColFill{display:block;width:100%;border-radius:2px 2px 0 0}
+#beteiligung .bColFill.is-gov{background:#006b60}
+#beteiligung .bColFill.is-inst{background:#a74320}
+#beteiligung .bColLabelWrap{position:relative;width:30px;height:125px;overflow:visible}
+#beteiligung .bColLabel{position:absolute;top:6px;right:11px;font-size:.74rem;line-height:1.1;white-space:nowrap;transform-origin:top right;transform:rotate(-42deg);color:#162d36;max-width:155px;overflow:hidden;text-overflow:ellipsis}
+@media(min-width:960px){#beteiligung .bColChart{min-width:100%;justify-content:space-between}#beteiligung .bColItem{flex:1 1 0;min-width:26px;max-width:44px;width:auto}}
