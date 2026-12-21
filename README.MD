@@ -1,66 +1,482 @@
 # LawDB Discovery
 
-Eigenständiger Explorer für deutschsprachige Urteile des EuGH und EuG. LawDB liefert über sechs Tabellen ausschließlich lesend die Quelldaten. Die Website besteht aus statischen Dateien. Sie benötigt weder Datenbankzugang noch einen laufenden Python-Dienst.
+Eigenständiger, statischer Explorer für deutschsprachige Urteile des **EuGH** und **EuG**. Die Anwendung bezieht ihre Quelldaten ausschließlich lesend aus LawDB, führt alle Analysen in einem privaten Arbeitsverzeichnis durch und veröffentlicht ausschließlich abgeleitete, statische Dateien für den Webbrowser – ohne Datenbankzugang oder laufenden Python-Dienst im Webroot.
 
-## Betrieb
+## Inhaltsverzeichnis
 
-Das Debian-12-Zielsystem nutzt Python 3.11, pip, venv und flock. Der Git-Checkout liegt in `~/www/htdocs/git`. Ausschließlich `public/` gehört in den Webroot. Das persistente, private Arbeitsverzeichnis ist `~/www/.discovery` (überschreibbar mit `DISCOVERY_HOME`). Es enthält venv, Modellgewichte, Parquet, Konfiguration und Logs. Bei einem Wechsel der Python-Version die venv neu anlegen und die Tests erneut ausführen.
+- [Überblick & Gesamtarchitektur](#überblick--gesamtarchitektur)
+- [Projektstruktur](#projektstruktur)
+- [Voraussetzungen & Installation](#voraussetzungen--installation)
+- [Konfiguration & Umgebungsvariablen](#konfiguration--umgebungsvariablen)
+- [Betrieb & Pipelines](#betrieb--pipelines)
+  - [Monatlicher Hauptlauf (`scripts/monthly.sh`)](#1-monatlicher-hauptlauf-scriptsmonthlysh)
+  - [Öffentliche Textstellen (`scripts/passages.sh`)](#2-öffentliche-textstellen-scriptspassagessh)
+  - [Beteiligungen von Regierungen und Institutionen (`scripts/observations.sh`)](#3-beteiligungen-von-regierungen-und-institutionen-scriptsobservationssh)
+  - [Personen und Gerichte (`scripts/personen.sh`)](#4-personen-und-gerichte-scriptspersonensh)
+  - [Privater Abschnittstest / Pilot (`scripts/pilot.sh`)](#5-privater-abschnittstest--pilot-scriptspilotsh)
+- [Grafiken für Publikationen (SVG / PNG)](#grafiken-für-publikationen-svg--png)
+- [Automatische Ressourcenwahl](#automatische-ressourcenwahl)
+- [Methodik & Grenzen der Auswertung](#methodik--grenzen-der-auswertung)
+  - [Korpus, Filter & Normalisierung](#korpus-filter--normalisierung)
+  - [Themenmodelle & Formulierungen](#themenmodelle--formulierungen)
+  - [Statistische Signalprüfung](#statistische-signalprüfung)
+  - [Segmentierung, Unterthemen & prozessuale Hinweise](#segmentierung-unterthemen--prozessuale-hinweise)
+  - [Beteiligungen & Personen-Metadaten](#beteiligungen--personen-metadaten)
+- [Web-Frontend (`public/`)](#web-frontend-public)
+- [Wartung, Tests & Fehlerbehebung](#wartung-tests--fehlerbehebung)
+
+---
+
+## Überblick & Gesamtarchitektur
+
+LawDB Discovery trennt strikt zwischen dem **privaten Verarbeitungsbereich** (`~/www/.discovery`, überschreibbar über `DISCOVERY_HOME`) und dem **öffentlichen Webroot** (`public/`). Rohdaten, Urteilsvolltexte, Modellgewichte, Vektor-Datenbanken und Protokolle verlassen den privaten Bereich zu keinem Zeitpunkt.
+
+```mermaid
+flowchart LR
+    subgraph DB["LawDB (nur lesend)"]
+        T["6 Kerntabellen:<br/>courts · court_cases<br/>court_case_decision<br/>court_decisions<br/>decision_expressions<br/>document_contents"]
+        CP["optional:<br/>curia_people"]
+    end
+
+    subgraph PRIV["Privater Bereich (~/www/.discovery)"]
+        direction TB
+        M["Monatslauf<br/>scripts/monthly.sh"]
+        P["Textstellen-Pipeline<br/>scripts/passages.sh"]
+        O["Beteiligungen<br/>scripts/observations.sh"]
+        PE["Personen & Gerichte<br/>scripts/personen.sh"]
+        PI["Privater Pilot<br/>scripts/pilot.sh"]
+        CACHE[("SQLite Vektor-Cache<br/>embeddings.sqlite / passages.sqlite")]
+        MOD[("Eingefrorene Modelle<br/>nmf-v3 / bertopic-v3")]
+    end
+
+    subgraph PUB["Webroot (public/data/)"]
+        L["latest.json(.gz)<br/>Zeitreihen, Signale, Themenkarte"]
+        PS["passages.json +<br/>passages-&lt;hex&gt;/*.json"]
+        OB["observations.json +<br/>observations/&lt;VERSION&gt;/"]
+        PN["personen.json"]
+    end
+
+    subgraph PRIV_OUT["Nur privat (~/www/.discovery/pilot/)"]
+        HTML["pilot2.html<br/>auffaellig.csv"]
+    end
+
+    T -- "REPEATABLE READ Snapshot" --> M
+    T -- "Volltext (--full)" --> P
+    T -- "Volltext (Snapshot)" --> O
+    T -- "Nur Metadaten" --> PE
+    CP -. "optional" .-> PE
+    T -- "Stichprobe (--full)" --> PI
+    M <--> MOD
+    M <--> CACHE
+    P <--> CACHE
+    M -- "atomarer Tausch" --> L
+    P -- "atomarer Tausch" --> PS
+    O -- "atomarer Tausch" --> OB
+    PE -- "atomarer Tausch" --> PN
+    PI --> HTML
+    L --> UI["Statischer Browser-Explorer<br/>(public/index.html)"]
+    PS --> UI
+    OB --> UI
+    PN --> UI
+```
+
+---
+
+## Projektstruktur
+
+### Repository
+
+| Pfad | Aufgabe |
+| --- | --- |
+| `scripts/setup.sh` | Legt die `venv` unter `DISCOVERY_HOME` an und installiert die Abhängigkeiten (`--semantic` für Torch/E5/BERTopic). |
+| `scripts/monthly.sh` | Monatlicher Hauptlauf: Export → Themenanalyse → Zeitreihen & Signale → Veröffentlichung; ruft anschließend Beteiligungen, Personen und (bei `--scheduled`) die Textstellen-Pipeline auf. |
+| `scripts/passages.sh` | Vollständige Textstellen-Pipeline (Vorbereitung, E5-Vektoren, BERTopic, Unterthemen, atomare Veröffentlichung) mit `--resume`-Unterstützung. |
+| `scripts/observations.sh` | Aktualisiert den gesamten Urteilsbestand für erklärende Regierungen und Institutionen ohne Themenmodell. |
+| `scripts/personen.sh` | Erzeugt unabhängig vom Themenmodell atomar `public/data/personen.json` aus strukturierten Verfahrensmetadaten (ohne Texte). |
+| `scripts/pilot.sh` | Einmaliger, strikt privater Abschnittstest über 500 geschichtet gezogene Urteile. |
+| `docs/observations.md` | Detaildokumentation zu Betrieb, Zählweise und Qualitätsgrenzen der Regierungs- und Institutionsbeteiligungen. |
+| `discovery/config.py` | Liest `LAWDB_*`-Variablen sicher als reinen Text aus `$DISCOVERY_HOME/.env` (keine Shell-Ausführung). |
+| `discovery/export.py` | Konsistenter Read-Only-Snapshot deutscher Urteile (bis Stichtag `--through`) als Zstd-komprimierte Parquet-Datei. |
+| `discovery/topics.py` | Eingefrorene Themenmodelle für ganze Urteile: TF-IDF/NMF (Standard) oder E5 + BERTopic (`--semantic`), inklusive PCA-Projektion. |
+| `discovery/build.py` | N-Gramm-Suche (3–8 Wörter), Quartals-Zeitreihen, Jahresvergleich, Belegauszüge und Veröffentlichung als `latest.json` / `latest.json.gz`. |
+| `discovery/signals.py` | Explorative Strukturbruch- und Früherkennungsanalyse (PELT, binomiale Log-Likelihood, Fisher-Test, Bonferroni, Benjamini-Hochberg, Bootstrap). |
+| `discovery/clean.py` | Konservative Textbereinigung (HTML, technische Zeilen, Vorspann, EUR-Lex-Navigation), Zeichen-Normalisierung und kanonische Sachgebietsnamen. |
+| `discovery/segments.py` | Überschriften- und absatzbewusste Segmentierung (Zielgröße 150–400 Wörter) mit Randnummern-Erkennung per dynamischer Programmierung. |
+| `discovery/issues.py` | Acht unabhängige Regex-Regeln zur Markierung prozessualer Fragen mit wörtlichem Textbeleg. |
+| `discovery/pilot.py` | Vorbereitung, Encoding und Clustering (optional SVD-Vorschau oder E5 + BERTopic) für den privaten Piloten. |
+| `discovery/refine.py` | K-Means-Unterthemen innerhalb bestehender E5-Themen und prozessuale Marker ohne erneutes Laden des Encoders. |
+| `discovery/corpus.py` | Festplattengestützte SQLite-Pipeline für alle öffentlichen Textstellen (`prepare`, `embed`, `fit`, `assign`, `refine`, `publish`). |
+| `discovery/publish_passages.py` | Streamt die Textstellen in einen kompakten Index (`passages.json`) und versionierte Detail-Shards (`passages-<32hex>/`). |
+| `discovery/resources.py` | Liest CPU-Affinität und cgroup-v2-Limits (`cpuset.cpus.effective`, `cpu.max`, `memory.max`) zur Berechnung von Worker- und Thread-Zahlen. |
+| `public/` | Ausschließlich statische Assets (`index.html`, `discovery.{js,css}`, `jahre.js`, `passagen.{js,css}`, `personen.js`, `export-demo.html`) sowie `public/data/`. |
+| `tests/` | Python-Unit-Tests (`python -m unittest discover`) sowie Node.js-Tests (`tests/chart-export.test.cjs`, `tests/personen.test.cjs`). |
+
+### Persistentes Arbeitsverzeichnis (`~/www/.discovery`)
+
+| Pfad | Inhalt | Aufbewahrung |
+| --- | --- | --- |
+| `.env` | Zugangsdaten (`chmod 600`) | Dauerhaft |
+| `venv/` | Isolierte Python-Umgebung | Dauerhaft (bei Python-Upgrade neu anlegen) |
+| `job.lock` | Globale `flock`-Sperre für alle Jobs | Dauerhaft |
+| `cache/` | pip-, Hugging-Face-, Numba- und Matplotlib-Caches | Dauerhaft |
+| `models/` | Eingefrorene Themenmodelle (`nmf-v3-*.joblib`, `bertopic-v3.joblib`) und `embeddings.sqlite` | Dauerhaft |
+| `data/current-run/` | Temporäres Scratch-Verzeichnis des Monatslaufs | Nach Lauf automatisch gelöscht |
+| `passages/passages.sqlite` | E5-Vektoren nach Text-/Modellschlüssel (ohne Rohtexte) | Dauerhaft (veraltete Schlüssel werden bereinigt) |
+| `passages/work/` | Temporärer Arbeitsstand inkl. `ready`-Marker für `--resume` | Nach erfolgreichem Abschluss gelöscht |
+| `pilot/` | `run.log`, `auffaellig.csv` und fertige `pilot2.html` | Rohdaten werden entfernt; Berichtsdateien bleiben |
+| `logs/` | `latest.log`, `passages.log` und `personen.log` | Dauerhaft (jeweils letzter Lauf) |
+
+---
+
+## Voraussetzungen & Installation
+
+Das Zielsystem ist **Debian 12** mit **Python 3.11**, `pip`, `venv` und `flock`. Für die Frontend-Exporttests wird zusätzlich **Node.js** benötigt (ohne zusätzliche Pakete). Der Git-Checkout liegt unter `~/www/htdocs/git`; **ausschließlich `public/`** darf über den Webserver ausgeliefert werden.
+
+### Schritt-für-Schritt-Einrichtung
 
 ```sh
+# 1. Umgebung und Abhängigkeiten installieren
+#    Ohne Flag: nur Basis-Pakete (TF-IDF + NMF)
+#    Mit --semantic: zusätzlich CPU-Build von PyTorch, BERTopic, E5, UMAP, HDBSCAN
 scripts/setup.sh --semantic
+
+# 2. Datenbankzugang konfigurieren und schützen
 nano ~/www/.discovery/.env
 chmod 600 ~/www/.discovery/.env
+
+# 3. Unit-Tests ausführen
 ~/www/.discovery/venv/bin/python -m unittest discover
+node --test tests/chart-export.test.cjs
+
+# 4. Ersten Monatslauf starten
 scripts/monthly.sh
 ```
 
-Die Konfiguration enthält je eine Zeile für LAWDB_HOST (mysql_db), LAWDB_DATABASE (lawdb-eu_db), LAWDB_USER (lawdb_discovery_ro) und LAWDB_PASSWORD. Nur das Passwort ist zwingend. Einfache oder doppelte äußere Anführungszeichen werden entfernt. Die Datei wird ausschließlich als Text gelesen. Erforderlich ist SELECT für courts, court_cases, court_case_decision, court_decisions, decision_expressions und document_contents.
+### Abhängigkeitspakete
 
-Für semantische Themen `DISCOVERY_SEMANTIC=1` als Prozessvariable setzen. Die erste Ausführung lädt das Modell, soweit es im Hugging-Face-Cache fehlt. Ohne Schalter nutzt die Anwendung TF-IDF und NMF. Für einen privaten Testlauf `DISCOVERY_PUBLIC="$HOME/www/.discovery/preview" scripts/monthly.sh` nutzen. Die aktuelle Ausgabe latest.json und ihre komprimierte Variante latest.json.gz liegen sonst unter public/data. Änderungen der Modellversion erfordern eine erneute historische Auswertung. Die Projektion der Themenkarte mittels PCA wird pro Ausgabe neu bestimmt.
+- **`requirements.txt`** (Basis): `duckdb`, `pyarrow`, `pymysql`, `numpy`, `scipy`, `ruptures`, `scikit-learn`.
+- **`requirements-semantic.txt`** (optional, Debian 12 / CPython 3.11 / `x86_64` CPU-Build ohne CUDA): `torch` (CPU), `bertopic`, `sentence-transformers`, `umap-learn`, `hdbscan`.
 
-Auf dem UTC-Server erreicht folgende crontab-Zeile den fünften Kalendertag um 03 Uhr in Berlin. Das Skript überspringt die jeweils andere Stunde. Pro Umgebung läuft höchstens ein Job gleichzeitig.
+---
+
+## Konfiguration & Umgebungsvariablen
+
+### Datei `~/www/.discovery/.env`
+
+Jede Zeile hat das Format `SCHLUESSEL=Wert`. Äußere einfache oder doppelte Anführungszeichen werden entfernt. Die Datei wird ausschließlich als Text geparst und niemals als Shell-Code ausgeführt.
+
+| Schlüssel | Pflicht | Standard | Beschreibung |
+| --- | --- | --- | --- |
+| `LAWDB_PASSWORD` | **Ja** | – | Passwort für den lesenden Datenbankbenutzer |
+| `LAWDB_HOST` | Nein | `mysql_db` | Hostname des MariaDB-/MySQL-Servers |
+| `LAWDB_DATABASE` | Nein | `lawdb-eu_db` | Name der LawDB-Datenbank |
+| `LAWDB_USER` | Nein | `lawdb_discovery_ro` | Benutzername mit ausschließlich `SELECT`-Rechten |
+
+**Erforderliche `SELECT`-Berechtigungen:**
+- Kerntabellen (6): `courts`, `court_cases`, `court_case_decision`, `court_decisions`, `decision_expressions`, `document_contents`.
+- Optional für **Personen und Gerichte**: `curia_people` (ermöglicht Nationalitäten und zentral gepflegte Namen; fehlt die Tabelle oder die Berechtigung, nutzt der Export die Namen aus den Verfahrensmetadaten, loggt eine Warnung und lässt Nationalitäten leer).
+
+### Prozessvariablen (zur Laufzeit)
+
+| Variable | Standard | Wirkung |
+| --- | --- | --- |
+| `DISCOVERY_HOME` | `~/www/.discovery` | Überschreibt das private Arbeitsverzeichnis. |
+| `DISCOVERY_PUBLIC` | `<repo>/public/data` | Zielverzeichnis für veröffentlichte Dateien (praktisch für private Vorschau-Läufe). |
+| `DISCOVERY_SEMANTIC` | `0` | Bei `1` nutzt `monthly.sh` E5 + BERTopic statt TF-IDF + NMF. |
+
+---
+
+## Betrieb & Pipelines
+
+Alle Produktivskripte nutzen dieselbe Dateisperre (`$DISCOVERY_HOME/job.lock`), sodass pro Umgebung **höchstens ein Job gleichzeitig** läuft (andernfalls Exit-Code `75`).
+
+### 1. Monatlicher Hauptlauf (`scripts/monthly.sh`)
+
+```mermaid
+flowchart TD
+    A["Start: scripts/monthly.sh [--scheduled]"] --> B{"Bei --scheduled:<br/>Berlin-Stunde == 03?"}
+    B -- Nein --> Z["Überspringen (Exit 0)"]
+    B -- Ja --> C["Lock job.lock holen &<br/>Scratch-Ordner data/current-run anlegen"]
+    C --> D["discovery.export<br/>bis gestern (Europe/Berlin)"]
+    D --> E["LAWDB_PASSWORD aus Umgebung entfernen"]
+    E --> F{"DISCOVERY_SEMANTIC == 1?"}
+    F -- Nein --> G["discovery.topics (TF-IDF + NMF)"]
+    F -- Ja --> H["discovery.topics --semantic<br/>(E5-Subprozess + BERTopic)"]
+    G --> I["discovery.build<br/>N-Gramme, Zeitreihen, Signale, Belege"]
+    H --> I
+    I --> J["Atomare Veröffentlichung:<br/>latest.json.gz & latest.json"]
+    J --> K["Scratch-Ordner löschen (Trap)"]
+    K --> L{"--scheduled gesetzt?"}
+    L -- Ja --> M["Lock freigeben &<br/>scripts/passages.sh starten<br/>(sowie observations.sh / personen.sh)"]
+    L -- Nein --> N["Fertig (logs/latest.log)"]
+```
+
+**Typische Aufrufe:**
+
+```sh
+# Regulärer Lauf (TF-IDF + NMF)
+scripts/monthly.sh
+
+# Semantischer Lauf mit E5 + BERTopic (erster Lauf lädt Modell in Hugging-Face-Cache)
+DISCOVERY_SEMANTIC=1 scripts/monthly.sh
+
+# Privater Testlauf ohne Überschreiben des Live-Webroots
+DISCOVERY_PUBLIC="$HOME/www/.discovery/preview" scripts/monthly.sh
+```
+
+**Crontab (UTC-Server → am 5. Kalendertag um 03:00 Uhr `Europe/Berlin`):**
+
+Die Prüfung `$(TZ=Europe/Berlin date +%H) != 03` im Skript berücksichtigt Winter- und Sommerzeit automatisch und überspringt jeweils die andere Stunde.
 
 ```cron
 0 1,2 5 * * $HOME/www/htdocs/git/scripts/monthly.sh --scheduled
 ```
 
-Der Export liest bei jedem Lauf einen konsistenten Datenstand bis einschließlich gestern (Europe/Berlin). Er berücksichtigt dadurch Nachlieferungen. Lokal gespeicherte Themenmodelle und semantische Vektoren werden wiederverwendet. Bei einem Abbruch vor der Veröffentlichung bleibt die bisherige Ausgabe verfügbar. Das letzte Laufprotokoll steht unter logs/latest.log. Der gesperrte Job entfernt sein privates Arbeitsverzeichnis mit Rohdaten und Zuordnungen nach dem Lauf. Es gibt kein Ausgabenarchiv.
+**Garantien:**
+- Bei einem Abbruch vor der Veröffentlichung bleibt die bisherige Ausgabe unter `public/data/` unverändert erhalten.
+- Das Passwort (`LAWDB_PASSWORD`) wird unmittelbar nach dem Export aus der Prozessumgebung entfernt.
+- Es gibt kein Ausgabenarchiv: Nach Veröffentlichung werden ältere Monatsdateien (`YYYY-MM.json(.gz)`, `archive.json`) automatisch entfernt.
 
-## Grenzen der Auswertung
+---
 
-- Urteile werden nach ECLI oder interner ID geprüft. Verbundene Verfahren zählen einmal mit allen Rechtsgebieten. Für die Textanalyse gilt keine Mindestlänge. Fehlende Texte und bloße Verweise zählen bei den Jahreszahlen und Rechtsgebieten mit. Auszüge und Tenor bleiben nutzbar. ß und ss werden in der Analyse gleich behandelt, die Belege bleiben unverändert. Die Trennung der Gründe beruht auf Überschriften. Wo sie scheitert, bleibt der verfügbare Text als unsegmentiert gekennzeichnet.
-- Ein Referenzmodell wird anhand von bis zu 5.000 deterministisch ausgewählten Urteilen kalibriert. Für BERTopic werden E5-Vektoren aus bis zu drei Ausschnitten gemittelt und dem nächsten Themenzentrum zugeordnet. Das Standardmodell vergibt bis zu zwei NMF-Themen. Für jede Analyseart bleibt das Modell bis zum Versionswechsel eingefroren.
-- Die Suche nach Wortfolgen von drei bis acht Wörtern verwendet bis zu 1.200 Urteile als Stichprobe, höchstens 30.000 Zeichen je Text und eine begrenzte Kandidatenliste. Treffer werden anschließend pro Urteil im gesamten Textkorpus gezählt. Die Detailreihen zeigen für Rechtsgebiete ab 150 Urteilen bis zu acht Themen und zwölf Formulierungen mit jeweils mindestens fünf Treffern.
-- Statistische Hinweise beziehen sich auf abgeschlossene Quartale. Details zu PELT, Abdeckung und Testkorrektur stehen im Explorer. Die Auswahl der Merkmale ist explorativ. Unterschiede in der Fallzusammensetzung, Übersetzung und Datenabdeckung können Signale erklären. Belege sind Ausschnitte und erlauben keine automatische Aussage über dogmatische Änderungen.
+### 2. Öffentliche Textstellen (`scripts/passages.sh`)
 
-### Privater Abschnittstest
+Diese Pipeline läuft bei `--scheduled` automatisch im Anschluss an `monthly.sh` (mit eigenem Lock `passages/lock` sowie globalem `job.lock`). Sie setzt die **semantische venv** und ein **lokal im Cache vorhandenes E5-Modell** (`HF_HUB_OFFLINE=1`) voraus.
 
-Auf dem Discovery-Server startet `nohup scripts/pilot.sh </dev/null >/dev/null 2>&1 &` einen einmaligen Lauf mit derselben Sperre wie der Monatslauf. Voraussetzung ist die bestehende semantische venv mit dem E5-Modell. Unter `~/www/.discovery/pilot/` liegen der Status in `run.log`, auffällige Volltexte als ID-Liste in `auffaellig.csv` und nach Abschluss die selbständige Datei `pilot2.html`. Sie enthält Urteilsauszüge und gehört ausschließlich in den privaten Bereich. Rohdaten, Zwischenstände und die vorläufige `preview.html` werden nach erfolgreichem Lauf entfernt. Für einen erneuten Lauf gelten dieselben Dateinamen.
+```mermaid
+flowchart TD
+    S["Start: scripts/passages.sh [--resume]"] --> R{"--resume?"}
+    R -- Nein --> E1["export.py --full<br/>Volltexte bis gestern"]
+    E1 --> P1["corpus.py prepare<br/>Bereinigen, Segmentieren, 8 Marker<br/>→ blocks.sqlite"]
+    P1 --> RM["raw.parquet sofort löschen &<br/>ready-Marker setzen"]
+    R -- Ja --> CHK["Prüfe passages/work/ready"]
+    RM --> EMB
+    CHK --> EMB["corpus.py embed<br/>E5-Vektoren (64er-Batches → passages.sqlite)<br/>Dynamische Ressourcenprüfung je 1.024 Blöcke"]
+    EMB --> FIT["corpus.py fit<br/>BERTopic auf bis zu 16.000<br/>eindeutigen Texten (SHA-256-Sortierung)"]
+    FIT --> ASG["corpus.py assign<br/>Rest per 5-NN-Mehrheitsvotum<br/>(≥ 3/5 & ≥ unteres Dezil)"]
+    ASG --> REF["corpus.py refine<br/>K-Means-Unterthemen je Oberthema"]
+    REF --> PUB["corpus.py publish<br/>Konsistenzprüfung → atomarer Tausch<br/>passages.json + passages-&lt;hex&gt;/"]
+    PUB --> CLN["Veraltete Vektorschlüssel &<br/>passages/work/ löschen"]
+```
 
-* Der Export liest deutsche Volltexte bis gestern. Die 500 Fälle werden proportional nach Gericht und Jahrzehnt gezogen, deterministisch nach SHA-256 der ID. C-1/54 und C-526/24 haben Vorrang. Fehlende Texte, reine Verweise und Texte ab 100 Zeichen mit weniger als 1 % gewöhnlichen Leerzeichen bleiben außen vor.
-* Die Bereinigung entfernt bekannte technische Zeilen, den erkannten Vorspann und alte Navigationsleisten. Die Positionen zählen Unicode-Zeichen im bereinigten Text ab null, das Ende ist exklusiv. Randnummern sind Schätzungen aus Zahlenfolgen. Abschnittsgrenzen haben Vorrang vor der Zielgröße von 150 bis 400 Wörtern. Auch kürzere Abschnitte bleiben erhalten. Kosten und Tenor bleiben nachlesbar und werden nicht geclustert.
-* Die optionale Vorschau verwendet BERTopic mit TF-IDF und SVD. Der reguläre Pilot verwendet BERTopic mit multilingual-e5-base, UMAP und HDBSCAN. Lange Abschnitte werden in Tokenfenster geteilt und ihre normierten Vektoren gemittelt. Die statistischen Wörter und die Suche vereinheitlichen ß/ss und Umlaute/ae, oe, ue. Der Encoder liest deutsche Schreibweisen. Die Anzeige der Schlagwörter verwendet die häufigste Schreibweise in Kleinbuchstaben. Amtliche Gebiete sind unabhängige Metadaten. TRAN.IAPA erhält einen gemeinsamen Anzeigenamen, die Quellnamen bleiben in den Berichtsdaten.
-* Die Themen-IDs gelten nur im jeweiligen Lauf. -1 bezeichnet Ausreißer. Die Anzahl verschiedener Themen pro Urteil misst keine Trefferqualität. Zur Prüfung Teilbereich und Thema filtern, zufällige Fundstellen mit dem Original abgleichen und Bewertungen vor Schließen des Tabs als JSON herunterladen. Der Pilot verändert weder Monatslauf noch öffentliche Daten.
+**Typische Aufrufe:**
 
-#### Zweiter Pilot
+```sh
+# Manueller Hintergrundlauf
+nohup scripts/passages.sh </dev/null >/dev/null 2>&1 &
 
-`python -m discovery.refine "$HOME/www/.discovery/pilot"` verarbeitet die vorhandenen E5-Zuordnungen erneut, ohne den Encoder zu laden. Die Ausgangsdatei ist `review.html` beim ersten Durchlauf und anschließend `pilot2.html`. Für eine neue Stichprobe dient weiterhin `scripts/pilot.sh`. Der Monatslauf ist davon unabhängig.
+# Fortschritt beobachten
+tail -f ~/www/.discovery/logs/passages.log
 
-* Die Themenbreite zählt verschiedene Urteile. Der Filter ab drei Urteilen lässt Ausreißer, Zweiergruppen und Einzelfälle außen vor. Die ungefilterte Ansicht enthält sie weiterhin.
-* Ab 50 Blöcken und drei Urteilen sucht K-Means innerhalb eines E5-Themas nach Gruppen mit ähnlichem Wortgebrauch. TF-IDF verwendet Wörter aus mindestens zwei Urteilen. Jedes Urteil erhält dasselbe Gesamtgewicht. Eine Untergruppe benötigt sechs Blöcke mit mindestens 0,15 Kosinusähnlichkeit zum Zentrum und drei Urteile. Mindestens zwei Gruppen müssen bestehen. Die Schlüsselwörter stammen jeweils aus mindestens zwei Urteilen der Gruppe. Zuordnungen gelten als Vorschläge. Ein materielles Thema kann auch durch wiederkehrende Verfahrensformeln geprägt sein.
-* Acht unabhängige Regeln markieren Erwähnungen prozessualer Fragen in Überschriften und Text mit wörtlichem Beleg. Das schließt Parteivortrag, Normzitate und fremde Entscheidungen ein. Mehrere Treffer pro Block sind möglich. Ein Treffer belegt weder eine gerichtliche Prüfung noch deren Ergebnis. Die separate Formulierungsanalyse bleibt unberührt.
-* `passages.sqlite` speichert E5-Vektoren nach Text- und Modellschlüssel in 64er-Schritten. Bei Änderungen von Modell oder Fensterlogik die Schlüsselversion erhöhen. Nach vollständiger Berechnung werden veraltete Schlüssel gelöscht. Die Datenbank enthält keine Rohtexte. Sie bleibt privat und übersteht einen Abbruch.
+# Nach Abbruch oder Container-Neustart fortsetzen (wenn passages/work/ready existiert)
+nohup scripts/passages.sh --resume </dev/null >/dev/null 2>&1 &
+```
 
-## Öffentliche Textstellen
+**Wichtige Eigenschaften:**
+- **Resumability:** Nur der Hauptprozess schreibt Vektoren und löscht die entsprechenden `pending`-Einträge innerhalb einer gemeinsamen SQLite-Transaktion. Ein Neustart mit `--resume` überspringt bereits berechnete Blöcke.
+- **Speicherschutz:** `raw.parquet` wird direkt nach der Segmentierung gelöscht. `passages.sqlite` enthält ausschließlich Textschlüssel und Vektoren, keine Rohtexte.
+- **Atomare Veröffentlichung:** Vor dem Umschalten werden beide Gerichte, Themenkonsistenz, Unterthemen-Präfixe und vollständige Blockabdeckung geprüft. Danach werden alte `passages-<hex>`-Ordner entfernt.
 
-Der bestehende monatliche Aufruf von `scripts/monthly.sh --scheduled` führt anschließend `scripts/passages.sh` aus. Beide verwenden das private persistente Discovery-Verzeichnis und dieselbe Sperre. Erforderlich sind die semantische venv und das lokal verfügbare E5-Modell. Die Zeitreihen ganzer Urteile bleiben unabhängig. Der Browser blendet den Tab erst bei vorhandenem Index ein.
+---
 
-* Für einen manuellen Start dient `nohup scripts/passages.sh </dev/null >/dev/null 2>&1 &`. Status, Laufzeit und Speicherwerte stehen in `~/www/.discovery/logs/passages.log`. Bei vorhandener Datei `passages/work/ready` kann `scripts/passages.sh --resume` den privaten Textbestand und bereits abgeschlossene Vektorpakete wiederverwenden. Ein Neustart ohne diese Option ersetzt das Arbeitsverzeichnis und behält die Vektordatenbank.
-* Der Export verwendet deutsche Texte bis zum Vortag. Pro Abschnitt wird ein E5-Vektor berechnet, bei identischem Inhalt wiederverwendet. BERTopic trainiert auf bis zu 16.000 unterschiedlichen Texten nach aufsteigendem SHA-256-Schlüssel. Die übrigen Abschnitte erhalten das Mehrheitsvotum von mindestens drei der fünf kosinusähnlichsten Beispiele, wenn die größte Ähnlichkeit zum gewählten Thema mindestens das untere Dezil der nächsten themeninternen Nachbarn im Training erreicht. Ausreißer behalten den Wert -1. Die Untergruppen und Verfahrenshinweise folgen Pilot 2.
-* Vor dem Umschalten werden beide Gerichte und die Konsistenz der Zuordnungen geprüft. Der Browser erhält nur den Index `data/passages.json` und bei Bedarf einzelne Detaildateien der dort angegebenen Version. Die Veröffentlichung ersetzt den Index atomar und räumt alte Detailordner auf. Der private Volltext-Export wird nach der Segmentierung entfernt, das Arbeitsverzeichnis nach erfolgreichem Abschluss. Die SQLite-Datenbank enthält Textschlüssel und Vektoren des aktuellen Durchlaufs.
+### 3. Beteiligungen von Regierungen und Institutionen (`scripts/observations.sh`)
 
-### Automatische Ressourcenwahl
+`scripts/observations.sh` aktualisiert den gesamten Urteilsbestand **ohne Themenmodell** und wird vom bestehenden Monatslauf automatisch aufgerufen. Der Bereich **„Beteiligungen“** zeigt:
 
-Die Skripte lesen beim Start die CPU-Affinität des Prozesses, die zugelassenen CPUs sowie CPU-Quote und RAM-Limit aus cgroup v2. Im E5-Vollauf prüfen sie nach je 1.024 Textstellen erneut. Bei veränderten Grenzen startet der Prozesspool mit der neuen Aufteilung. Pro vier CPUs und je 3 GiB RAM nach einer Reserve von 512 MiB ist ein E5-Prozess vorgesehen, mindestens einer. Die Threads verteilen sich auf die Prozesse. Mit acht vCPUs und 8 GiB sind es zweimal vier Threads. Die Reserve ist ein Schätzwert. Ein einzelner Prozess benötigt weiterhin ausreichend Speicher für das Modell.
+- Urteile mit den meisten erklärenden Regierungen
+- die Zahl der Urteile je Akteur
+- Beteiligungen nach amtlichem Rechtsgebiet
+- je Regierung die Herkunft der Vorlageverfahren
 
-Die E5-Prozesse rechnen unabhängig. Nur der Hauptprozess schreibt Vektoren und entfernt die passenden Aufträge in einer gemeinsamen SQLite-Transaktion. Nach einem Container-Neustart genügt bei vorhandenem Arbeitsstand `nohup scripts/passages.sh --resume </dev/null >/dev/null 2>&1 &`. Die Fortschrittszahlen im Log beziehen sich auf die beim Start noch offenen Vektoren. Die Ausgabe und die numerischen Modellparameter bleiben unverändert.
+Filter, Bezugsgrößen, CSV-Downloads und wörtliche Belege gehören zu jeder Auswertung. Ein gemeinsames Urteil verbundener Rechtssachen zählt einmal; ausgewertet wird die deutsche Textfassung. Quellkonflikte werden sichtbar ausgeschlossen; fehlende Treffer belegen keine Nichtbeteiligung.
+
+Ausführliche Details zu Betrieb, Zählweise, Quarantäne-Regeln und Qualitätsgrenzen stehen in [docs/observations.md](docs/observations.md).
+
+---
+
+### 4. Personen und Gerichte (`scripts/personen.sh`)
+
+`scripts/personen.sh` erzeugt **unabhängig vom Themenmodell** atomar `public/data/personen.json` und wird ebenfalls im Monatslauf aufgerufen. Ein erneuter Lauf genügt, um nachgelieferte Verfahrensmetadaten sichtbar zu machen.
+
+- **Datenbasis:** Ausschließlich Urteilsdatum, Gericht, ECLI zur Duplikatkontrolle und strukturierte Metadaten der verknüpften Verfahren. **Texte werden weder gelesen noch veröffentlicht.**
+- **Log & Ziel:** Das Laufprotokoll liegt unter `$DISCOVERY_HOME/logs/personen.log` (standardmäßig `~/www/.discovery/logs/personen.log`). `DISCOVERY_PUBLIC` bestimmt das Ausgabeverzeichnis.
+- **Abwärtskompatibilität:** Eine ältere Datenbank ohne die Spalte `advocate_generals` verwendet die einzelnen oder durch Leerzeichen getrennten Legacy-Codes; ein gemeinsamer Anzeigename mehrerer Generalanwälte wird dabei keinem einzelnen zugeschrieben.
+- **Fehlertoleranz:** Fehlende Kerndatenfelder oder andere Datenbankfehler brechen die Veröffentlichung ab; die bisherige `personen.json` bleibt erhalten.
+
+---
+
+### 5. Privater Abschnittstest / Pilot (`scripts/pilot.sh`)
+
+Der Pilot ist ein **einmaliger, strikt privater Prüflauf** und verändert weder den Monatslauf noch öffentliche Daten.
+
+```mermaid
+flowchart LR
+    A["export.py --full"] --> B["pilot.py prepare<br/>500 Fälle (Gericht × Jahrzehnt)<br/>C-1/54 & C-526/24 vorrangig"]
+    B --> C["pilot.py encode<br/>E5 + SQLite-Cache"]
+    C --> D["pilot.py cluster<br/>BERTopic (UMAP + HDBSCAN)<br/>→ review.html"]
+    D --> E["discovery.refine<br/>K-Means-Unterthemen &<br/>8 prozessuale Marker → pilot2.html"]
+    B -. "optional lokal" .-> P["pilot.py preview<br/>TF-IDF + SVD → preview.html"]
+```
+
+```sh
+# Vollständigen privaten Piloten starten
+nohup scripts/pilot.sh </dev/null >/dev/null 2>&1 &
+
+# Vorhandene E5-Zuordnungen ohne erneutes Encoding neu verfeinern
+~/www/.discovery/venv/bin/python -m discovery.refine "$HOME/www/.discovery/pilot"
+```
+
+Ausgaben unter `~/www/.discovery/pilot/`:
+- `run.log` – Status und Laufzeiten
+- `auffaellig.csv` – Liste auffälliger Volltexte (z. B. `≥ 100` Zeichen mit `< 1 %` Leerzeichen)
+- `pilot2.html` – eigenständige, private Prüfdatei mit Urteilsauszügen und Filterfunktion (Bewertungen vor dem Schließen des Tabs als JSON exportieren)
+
+> **Hinweis:** `pilot.py` verweigert ausdrücklich Ausgabepfade innerhalb von `public/`. Rohdaten (`raw.parquet`, `sample.json`, `vectors.npz`) und Zwischenberichte (`preview.html`, `review.html`) werden nach Abschluss automatisch entfernt.
+
+---
+
+## Grafiken für Publikationen (SVG / PNG)
+
+Die Quartalsansicht bietet neben CSV auch Downloads als **SVG** und **PNG**. Beide Dateien enthalten Gericht, Art der Zeitreihe, gegebenenfalls Rechtsgebiet, Titel, Trefferzahl, Bezugsgröße, Gesamtanteil, Quartalsgrafik, Legende, Quelle und Datenstand. Die grüne Quartalsnavigation und der Auswahlzeiger werden nicht exportiert. Die Zeitreihe und die Signalmarkierungen entsprechen der geöffneten Ansicht; fehlende Bezugsgrößen bleiben als Lücken sichtbar.
+
+| Format | Spezifikation |
+| --- | --- |
+| **SVG** | Eigenständige Vektorgrafik mit **180 mm** Breite, weißer Hintergrund, Höhe passt sich dem Titel an. |
+| **PNG** | Gleiche Druckbreite (**180 mm**) mit **300 dpi** (**2126 Pixel** breit, inkl. Auflösungsmetadaten), weißer Hintergrund. |
+
+Die Vorschau liegt unter `/export-demo.html`. Sie verwendet veröffentlichte Daten aus `data/latest.json`; sind diese nicht verfügbar, zeigt sie ausdrücklich als **DEMO** gekennzeichnete illustrative Werte (keine empirischen Ergebnisse).
+
+```sh
+# Exporttests (Node.js, keine zusätzlichen Pakete erforderlich)
+node --test tests/chart-export.test.cjs
+```
+
+---
+
+## Automatische Ressourcenwahl
+
+`discovery/resources.py` bestimmt beim Start – und im E5-Vollauf erneut **nach jeweils 1.024 Textstellen** – die verfügbaren Ressourcen anhand von:
+1. CPU-Affinität des Prozesses (`os.sched_getaffinity(0)`)
+2. cgroup-v2-Limits: `cpuset.cpus.effective`, `cpu.max` und `memory.max`
+
+Daraus berechnet der Plan die parallelen E5-Prozesse und Threads (mit **512 MiB Reserve** und **3 GiB pro Worker**, da der gemessene Spitzenbedarf ca. 2,44 GiB je E5-Prozess beträgt):
+
+$$\text{workers} = \max\!\left(1,\; \min\!\left(\left\lfloor\frac{\text{CPUs}}{4}\right\rfloor,\; \left\lfloor\frac{\text{RAM} - 0{,}5\text{ GiB}}{3\text{ GiB}}\right\rfloor\right)\right), \qquad \text{threads} = \left\lfloor\frac{\text{CPUs}}{\text{workers}}\right\rfloor$$
+
+| Verfügbare Ressourcen | Worker-Prozesse | Threads je Worker |
+| --- | --- | --- |
+| 4 vCPUs, 4 GiB RAM | 1 | 4 |
+| 8 vCPUs, 8 GiB RAM | 2 | 4 |
+| 12 vCPUs, 12 GiB RAM | 3 | 4 |
+| 16 vCPUs, 16 GiB RAM | 4 | 4 |
+
+Ändern sich die Container-Limits während des Laufs, startet `corpus.py embed` den Prozesspool automatisch mit der neuen Aufteilung neu. Das numerische Ergebnis bleibt davon unberührt.
+
+---
+
+## Methodik & Grenzen der Auswertung
+
+### Korpus, Filter & Normalisierung
+
+- **Eindeutigkeit & Umfang:** Urteile werden nach ECLI oder interner ID auf Duplikate geprüft. Nur Urteilstypen `ARRET`, `ARRET_DR`, `ARRET_NP`, `ARRET_EXT`, `JUDG` und `JUDGMENT` fließen ein (`ARRET_REF` ist ausgeschlossen). Verbundene Verfahren zählen einmal mit allen Rechtsgebieten.
+- **Fehlende Texte & Verweise:** Für die Textanalyse gilt keine Mindestlänge. Fehlende Texte und reine Verweise zählen in den Gesamt- und Rechtsgebietszahlen mit; Auszüge und Tenor bleiben nutzbar.
+- **Rechtschreib-Normalisierung:** In Suche und Statistik werden `ß`/`ẞ` und `ss` (in der Textstellen-Analyse zusätzlich Umlaute `ä/ö/ü` ↔ `ae/oe/ue`) gleich behandelt. Der E5-Encoder liest jedoch deutsche Originalschreibweisen, und angezeigte Belege bleiben unverändert.
+- **Kanonische Sachgebiete:** Historische Namensvarianten werden über ihren Code vereinheitlicht (z. B. `TRAN.IAPA` → *Ausgleichs- und Unterstützungsleistungen für Flug- und Fahrgäste*). Die Quellnamen bleiben in den Pilotergebnissen erhalten.
+- **Entscheidungsgründe (Monatslauf):** Die Trennung beruht auf Überschriften (`reasons`, `partial`, `operative`, `unsegmented`). Wo sie scheitert, bleibt der verfügbare Text ausdrücklich gekennzeichnet erhalten.
+
+### Themenmodelle & Formulierungen
+
+| Verfahren | Referenzmodell | Zuordnung je Urteil / Block |
+| --- | --- | --- |
+| **TF-IDF + NMF** (Standard) | Bis zu 5.000 deterministisch gewählte Urteile (SHA-256), bis zu 36 Themen (`VERSION = "v3"`) | Bis zu 2 Themen (Gewicht `≥ 45 %` des stärksten Themas) |
+| **E5 + BERTopic** (`--semantic`) | `intfloat/multilingual-e5-base`, 3 Textausschnitte à 1.100 Zeichen gemittelt, UMAP + BERTopic | Nächstes Themenzentrum (Kosinusähnlichkeit) |
+| **Textstellen-BERTopic** (`passages.sh`) | Bis zu 16.000 eindeutige Textblöcke (Tokenfenster bis 480 Tokens gemittelt) | Training direkt; Rest per 5-NN-Mehrheit (`≥ 3/5` und `≥` unteres Dezil), sonst `-1` |
+
+- **PCA-Themenkarte:** Die 2D-Projektion für den Browser wird pro Ausgabe neu berechnet und getrennt von den eingefrorenen Themenmodellen gespeichert.
+- **Wortfolgen (N-Gramme):** Suche nach 3–8 Wörtern auf einer Stichprobe von bis zu 1.200 Urteilen (max. 30.000 Zeichen je Text, max. 160 Kandidaten). Die anschließende Zählung erfolgt pro Urteil im gesamten Korpus.
+- **Detailreihen:** Für Rechtsgebiete ab **150 Urteilen** werden bis zu **8 Themen** und **12 Formulierungen** mit jeweils mindestens **5 Treffern** erstellt.
+
+### Statistische Signalprüfung
+
+Die Prüfung (`discovery/signals.py`) betrachtet ausschließlich **abgeschlossene Kalenderquartale**:
+
+```mermaid
+flowchart TD
+    Q["Quartalsreihe: (gesamt, auswertbar, treffer)"] --> COV{"Abdeckung ≥ 80 %?<br/>(5 × auswertbar ≥ 4 × gesamt)"}
+    COV -- Nein --> BRK["Reihe unterbrechen<br/>(nie über Lücken verbinden)"]
+    COV -- Ja --> E["Frühes Signal:<br/>≥ 16 Quartale? Letzte 4 vs. 12 davor"]
+    COV -- Ja --> H["Historische Brüche:<br/>Zusammenhängende Läufe ≥ 8 aktive Quartale,<br/>n ≥ 60, h ∉ {0, n}"]
+    H --> BIC{"BIC-Verbesserung ><br/>log(n)?"}
+    BIC -- Nein --> NONE["Kein Kandidat"]
+    BIC -- Ja --> PELT["PELT (binomiale Log-Likelihood,<br/>min_size=4, jump=1)"]
+    PELT --> FISH["Exakter Fisher-Test<br/>(≥ 4 aktive Quartale & ≥ 30 Fälle/Seite)"]
+    E --> FISH
+    FISH --> CORR["Bonferroni über Schnittpunkte<br/>+ Benjamini-Hochberg über alle Reihen"]
+    CORR --> BS["Historisch: q ≤ 0,05 &<br/>Bootstrap-Stabilität ≥ 0,80 (±2 Q.)"]
+    CORR --> ES["Früh: q ≤ 0,10<br/>(kein Bootstrap; durch nahen Bruch unterdrückt)"]
+```
+
+- **Interpretation:** Die Auswahl ist explorativ. Unterschiede in der Fallzusammensetzung, Übersetzungspraxis oder Datenabdeckung können statistische Signale erklären. Textbelege sind kurze Ausschnitte und erlauben keine automatische Aussage über dogmatische Änderungen.
+
+### Segmentierung, Unterthemen & prozessuale Hinweise
+
+- **Segmentierung (`segments.py`):** Überschriftengrenzen haben Vorrang vor der Zielgröße von **150 bis 400 Wörtern**; kürzere Abschnitte bleiben erhalten. Trennungen bevorzugen in dieser Reihenfolge Randnummern, Zeilenumbrüche und Satzenden. Kosten und Tenor bleiben nachlesbar, werden aber nicht geclustert.
+- **Unterthemen (`refine.py`):** Ab **50 Blöcken** und **3 Urteilen** innerhalb eines E5-Oberthemas sucht K-Means nach Gruppen mit ähnlichem Wortgebrauch (TF-IDF nur aus Wörtern in `≥ 2` Urteilen; jedes Urteil hat dasselbe Gesamtgewicht). Eine Untergruppe wird behalten, wenn sie mindestens **6 Blöcke** mit Kosinusähnlichkeit `≥ 0,15` und **3 Urteile** umfasst und mindestens **2 Gruppen** bestehen bleiben.
+- **Prozessuale Marker (`issues.py`):** Acht unabhängige Regeln suchen in Überschriften und Text nach Erwähnungen mit wörtlichem Beleg:
+  *Zuständigkeit*, *Zulässigkeit*, *Beweislast*, *Rechtliches Gehör*, *Rechtsschutzinteresse*, *Klagebefugnis*, *Verteidigungsrechte*, *Rechtskraft*.
+  > Ein Treffer schließt Parteivortrag, Normzitate und fremde Entscheidungen ein. Er belegt weder eine gerichtliche Prüfung noch deren Ergebnis.
+
+### Beteiligungen & Personen-Metadaten
+
+- **Beteiligungen (`observations.sh`):** Gezählt werden formale Erklärungslisten und ausdrücklich zugeordnete Kostenformeln – bloße Parteistellung oder Streithelferstatus gelten nicht als Erklärungsnachweis. Bekannte Quellkonflikte werden gezielt per ECLI und SHA-256 als `source_conflict` quarantänisiert (Details in [docs/observations.md](docs/observations.md)).
+- **Personen und Gerichte (`personen.sh`):**
+  - Gezählt werden Urteile bis einschließlich gestern (`Europe/Berlin`) anhand des Entscheidungsjahrs. Verbundene Rechtssachen zählen je Zuordnung einmal; Mehrfachzuordnungen (Vorlagegerichte, Staaten, Kammern, Berichterstatter, Generalanwälte) können Summen über die Urteilszahl bzw. über 100 % heben.
+  - Ein Gericht wird anhand von Name und Staat zusammengeführt (ohne automatische Bereinigung von Schreibvarianten außer Leerzeichen und Groß-/Kleinschreibung).
+  - Die Quelle enthält **Verfahrensmetadaten**: Sie belegen nicht zwingend die Besetzung jedes einzelnen Urteils. Fehlwerte bleiben im Nenner der Abdeckung. Nationalitäten stammen ausschließlich aus `curia_people` und werden nicht aus Namen erschlossen.
+  - In den Jahresgrafiken sind Richter und Generalanwälte chronologisch nach ihrem ersten, dann letzten erfassten Falljahr im gefilterten Zeitraum geordnet (keine geprüften Amtszeiten). Die Farbe jeder Zuordnung bleibt bei Filter- und Jahreswechseln gleich; die Spalte „Zuordnung“ bleibt beim Scrollen sichtbar.
+  - Die zweite Rechtsgebietstabelle kehrt den Vergleich um: Ein separat gewähltes Rechtsgebiet zeigt Berichterstatter, Generalanwälte oder Kammern nach Urteilszahl (Gericht und Jahresgrenzen gelten weiter; die obere Rechtsgebietauswahl schränkt diese Tabelle nicht zusätzlich ein). Fehlende Rollenangaben werden separat ausgewiesen.
+
+---
+
+## Web-Frontend (`public/`)
+
+Die statische Oberfläche (`public/index.html`) benötigt kein Backend. `latest.json.gz` wird im Browser direkt per `DecompressionStream` entpackt (mit Fallback auf `latest.json`).
+
+| Tab | Funktion |
+| --- | --- |
+| **Überblick** | Neueste frühe Signale und historische Strukturbrüche mit Filter nach Gericht, Rechtsgebiet, Suchbegriff, Art, Richtung und Jahr. |
+| **Themen** | Automatische Themen und CURIA-Rechtsgebiete inkl. interaktiver 2D-Themenlandkarte (Canvas, Maus & Tastatur). |
+| **Textstellen** | Wird automatisch eingeblendet, sobald `data/passages.json` vorhanden ist. Lädt Detailtexte bei Bedarf aus den versionierten Shards nach. |
+| **Beteiligungen** | Erklärende Regierungen und Institutionen, Rechtsgebiete, Herkunft der Vorlageverfahren, CSV-Downloads und Belegpassagen. |
+| **Personen und Gerichte** | Berichterstatter, Generalanwälte, Kammern, Vorlagegerichte und Staaten inkl. umgekehrter Rechtsgebietstabelle (`data/personen.json`). |
+| **Strukturbrüche** | Fokussierte Ansicht auf statistisch stabile historische Brüche (`q ≤ 0,05`, Bootstrap `≥ 0,80`). |
+| **Sprache** | Zeitverlauf charakteristischer Wortfolgen (3–8 Wörter); Mehrfachnennungen je Urteil zählen einmal. |
+| **Jahresvergleich** | Entwicklung der Urteilszahlen von EuGH und EuG nach Jahr, Rechtsgebiet oder Thema. |
+| **Korpus & Methodik** | Abdeckungsstatistik je Gericht und Jahr, Segmentierungsübersicht sowie Kurzbeschreibung von Modell und Testverfahren. |
+
+---
+
+## Wartung, Tests & Fehlerbehebung
+
+### Tests ausführen
+
+```sh
+# Python-Unit-Tests (Export, Bereinigung, Segmentierung, Signale, Textstellen, Pilot, Ressourcen)
+~/www/.discovery/venv/bin/python -m unittest discover
+
+# Frontend-/Exporttests (Node.js)
+node --test tests/chart-export.test.cjs
+node --test tests/personen.test.cjs
+```
+
+### Häufige Situationen
+
+| Symptom / Aufgabe | Ursache & Lösung |
+| --- | --- |
+| `Discovery läuft bereits.` (Exit-Code `75`) | Ein anderer Job hält `$DISCOVERY_HOME/job.lock`. Laufenden Prozess prüfen oder warten, bis er beendet ist. |
+| `LAWDB_PASSWORD fehlt` | `$DISCOVERY_HOME/.env` fehlt oder enthält keinen gültigen Eintrag. Dateirechte auf `600` prüfen. |
+| Abbruch während `scripts/passages.sh` | Prüfen, ob `$DISCOVERY_HOME/passages/work/ready` existiert. Falls ja, mit `scripts/passages.sh --resume` fortsetzen. |
+| Tab *Textstellen* fehlt im Browser | `public/data/passages.json` ist noch nicht vorhanden oder wird vom Webserver nicht mit JSON-Header ausgeliefert. `logs/passages.log` prüfen. |
+| Nationalitäten in *Personen und Gerichte* leer | `SELECT`-Recht auf `curia_people` fehlt oder Tabelle nicht vorhanden. Details stehen in `logs/personen.log`. |
+| Python-Version wurde aktualisiert | `venv` unter `$DISCOVERY_HOME/venv` neu anlegen (`scripts/setup.sh --semantic`) und `unittest discover` erneut ausführen. |
+| Modell- oder Fensterlogik geändert | Für Urteilsthemen `VERSION` in `discovery/topics.py` erhöhen; für Textstellen-Vektoren den Schlüssel `passage-480-v1` in `discovery/corpus.py` und `discovery/pilot.py` hochzählen und den Lauf neu starten. |
