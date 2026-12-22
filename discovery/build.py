@@ -1,4 +1,13 @@
-"""Build static monthly discovery data without publishing the private corpus."""
+"""Build static monthly discovery data without publishing the private corpus.
+
+==============================================================================
+WICHTIGER HINWEIS ZUR DOKUMENTATION
+==============================================================================
+Wenn an diesem Skript etwas geändert wird (insbesondere an der Aggregation von
+`annual` für `Gesamt`, `Rechtsgebiet` und `Thema`, an `coverage` oder an den
+Auswahl-/Zählregeln), MUSS die Methodik-Dokumentation im Modal „Wie werden
+diese Daten ermittelt" in `public/jahre.js` entsprechend angepasst werden!
+"""
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from hashlib import blake2s

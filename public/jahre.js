@@ -8,6 +8,52 @@ function yearKey(kind,name){
 }
 let yearObserver;
 
+function buildYearsMethodModalHtml(db){
+  /* DOKU-SYNC: Inhalte müssen bei Änderungen in discovery/build.py,
+     discovery/export.py oder discovery/topics.py hier aktualisiert werden. */
+  const infoIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6.2h.01" stroke-linecap="round"/></svg>';
+  const btn='<div class="yInfoRow"><button type="button" class="yInfoBtn" id="yMethodOpen" aria-haspopup="dialog" aria-controls="yMethodModal">'+infoIcon+'<span>Wie werden diese Daten ermittelt?</span></button></div>';
+  const asof=esc(db.asof||'–');
+  const startYear=esc(db.start??'–');
+  const endYear=esc((db.asof||'').slice(0,4)||'–');
+  const modelLine=db.model?' · Themenmodell: <strong>'+esc(db.model)+'</strong>':'';
+  const modal='<dialog id="yMethodModal" class="bModal" aria-labelledby="yMethodModalTitle">'+
+    '<div class="bModalHead"><div><span class="tag">Methodik &amp; Datenquelle</span><h2 id="yMethodModalTitle">Wie werden diese Daten ermittelt?</h2></div><button type="button" class="bModalClose" id="yMethodClose" aria-label="Dialog schließen">Schließen ×</button></div>'+
+    '<div class="bModalBody">'+
+      '<p class="bModalLead">Der Jahresvergleich aggregiert die Urteile von EuGH und EuG pro <strong>Entscheidungsjahr</strong> — insgesamt, nach amtlichen CURIA-Rechtsgebieten und nach automatisch erkannten Themen. Datenstand: <strong>'+asof+'</strong> · Zeitraum: <strong>'+startYear+'–'+endYear+'</strong>'+modelLine+'. Jedes Urteil (einschließlich verbundener Rechtssachen mit gemeinsamem Urteil) zählt je Kategorie genau einmal.</p>'+
+      '<h3>1. Datenquelle &amp; Auswahlfilter (<code>discovery/export.py</code>)</h3>'+
+      '<p>Die Daten stammen aus einer konsistenten Read-Only-Snapshot-Transaktion (<code>REPEATABLE READ</code>) auf InfoCuria / LawDB:</p>'+
+      '<ul>'+
+        '<li><strong>Gericht:</strong> <code>courts.slug IN (\'eugh\', \'eug\')</code> → angezeigt als EuGH bzw. EuG.</li>'+
+        '<li><strong>Entscheidungstyp-Filter:</strong> <code>decision_type IN (\'ARRET\', \'ARRET_DR\', \'ARRET_NP\', \'ARRET_EXT\', \'JUDG\', \'JUDGMENT\')</code>. Verweise (z.&nbsp;B. <code>ARRET_REF</code>) und Beschlüsse sind ausgeschlossen.</li>'+
+        '<li><strong>Stichtag:</strong> <code>decision_date &lt;= Stichtag</code> (<code>--through</code>). Ein laufendes Jahr mit Datenstand vor dem 31.12. wird in Grafik und Tabelle mit <code>*</code> markiert.</li>'+
+        '<li><strong>Rechtsgebiete:</strong> <code>subject_matter_codes</code> und deutsche Bezeichnungen aus <code>subject_matter_labels</code>; fehlt ein deutsches Label, wird der Code übernommen.</li>'+
+        '<li><strong>Deutscher Volltext:</strong> <code>decision_expressions</code> mit <code>language=\'de\'</code> und <code>variant=\'full_text\'</code>. Für die Textanalyse werden Entscheidungsgründe per <code>sections()</code> abgetrennt (<code>reasons</code>, <code>partial</code>, <code>unsegmented</code>, <code>operative</code>). Einträge ohne Text (<code>missing</code>) oder reine Verweise (<code>reference</code>) fließen nicht in die Themenzuordnung ein.</li>'+
+      '</ul>'+
+      '<h3>2. Aggregation je Entscheidungsjahr (<code>discovery/build.py</code>)</h3>'+
+      '<p>Beim Erstellen der öffentlichen Datei (<code>annual</code>) werden drei Auswertungsarten getrennt je Gericht gezählt:</p>'+
+      '<ul>'+
+        '<li><strong>Gesamt:</strong> Jedes Urteil zählt im Jahr seines Entscheidungsdatums genau einmal — <strong>auch ohne deutschen Volltext</strong>.</li>'+
+        '<li><strong>Rechtsgebiet:</strong> Alle dem Urteil zugeordneten CURIA-Rechtsgebiete werden dedupliziert (<code>dict.fromkeys(values)</code>), sodass jedes Urteil je Rechtsgebiet einmal zählt — ebenfalls <strong>auch ohne deutschen Volltext</strong>.</li>'+
+        '<li><strong>Thema:</strong> Basiert ausschließlich auf auswertbaren deutschen Urteilstexten. Die Themenzuordnungen werden aus dem aktuellen Themenmodell (<code>discovery/topics.py</code>) übernommen und mit <code>keep_labels()</code> nachgefiltert.</li>'+
+      '</ul>'+
+      '<h3>3. Messwerte, Liniendiagramm &amp; Darstellung (<code>public/jahre.js</code>)</h3>'+
+      '<ul>'+
+        '<li><strong>Anzahl vs. Anteil in %:</strong> Im Modus „Linien vergleichen“ teilt die Prozentansicht <strong>Rechtsgebiete</strong> durch alle Urteile (<code>Gesamt</code>) der gewählten Gerichte im jeweiligen Jahr und <strong>Themen</strong> durch die Zahl der auswertbaren deutschen Texte (Summe der vier Quartalseinträge in <code>db.coverage</code>). Ist die Bezugsgröße 0, bleibt der Wert leer (<code>–</code>).</li>'+
+        '<li><strong>Mehrfachzuordnungen:</strong> Ein Urteil kann mehreren Rechtsgebieten und (je nach Modell) mehreren Themen gleichzeitig zugeordnet sein. Summen über mehrere Linien können daher über der Gesamtzahl der Urteile bzw. über 100&nbsp;% liegen.</li>'+
+        '<li><strong>Stabile Linien-IDs &amp; Farben:</strong> Jede Linie erhält über einen FNV-1a-Hash (<code>yearKey()</code>) aus Kategorie und Name eine feste ID, damit geteilte Links und Lesezeichen bei Katalogänderungen stabil bleiben. Ab der neunten Linie werden Farben im goldenen Winkel vergeben und Linien gestrichelt dargestellt.</li>'+
+      '</ul>'+
+      '<h3>4. Grenzen der Auswertung</h3>'+
+      '<ul>'+
+        '<li>Die Jahresachse zeigt stets das <strong>Entscheidungsjahr</strong>, nicht das Eingangsjahr des Verfahrens.</li>'+
+        '<li>Fehlende deutsche Texte oder nachträgliche Ergänzungen beeinflussen die <strong>Themen</strong>-Reihen, nicht jedoch <strong>Gesamt</strong> oder <strong>Rechtsgebiet</strong>.</li>'+
+        '<li>Automatisch erkannte Themen sind explorativ und ersetzen keine juristische Einordnung.</li>'+
+      '</ul>'+
+      '<p class="bModalNote"><strong>Hinweis für Pflege &amp; Nachvollziehbarkeit:</strong> Die Aggregation liegt in <code>discovery/build.py</code>, die Datenbankfilter in <code>discovery/export.py</code> und das Themenmodell in <code>discovery/topics.py</code>. Bei Änderungen an Filtern, Bezugsgrößen oder Themenmodellen muss diese Beschreibung im Modal synchron angepasst werden.</p>'+
+    '</div></dialog>';
+  return btn+modal;
+}
+
 function renderYears(db,state,change){
   yearObserver?.disconnect();
   const host=document.getElementById('jahre'), get=id=>host.querySelector('#'+id);
@@ -42,7 +88,13 @@ function renderYears(db,state,change){
   const picker='<div class="yearPicker"><details><summary>Linien auswählen <span id="lineCount"></span></summary>'+
     '<div class="lineTools"><label>Rechtsgebiete und Themen suchen<input type="search" id="lineSearch" placeholder="z. B. Datenschutz"></label>'+
     '<button id="lineClear">Auswahl leeren</button></div><div id="lineList"></div></details></div>';
-  host.innerHTML=controls+(comparing?picker:'')+'<div id="yearResult"></div>';
+  host.innerHTML=buildYearsMethodModalHtml(db)+controls+(comparing?picker:'')+'<div id="yearResult"></div>';
+  const methodModal=get('yMethodModal'),methodOpen=get('yMethodOpen'),methodClose=get('yMethodClose');
+  if(methodModal&&methodOpen){
+    methodOpen.onclick=()=>{if(typeof methodModal.showModal==='function')methodModal.showModal();else methodModal.setAttribute('open','');};
+    if(methodClose)methodClose.onclick=()=>methodModal.close();
+    methodModal.addEventListener('click',e=>{if(e.target===methodModal)methodModal.close();});
+  }
   get('yCompare').onclick=()=>{if(!comparing)change({ylines:'auto'})};
   get('yBars').onclick=()=>change({ylines:'',yscale:''});
   for(const key of ['ykind','ylabel','ycourt','yfrom','yto','yscale']){

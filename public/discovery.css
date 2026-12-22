@@ -143,3 +143,7 @@ nav.wrap a{padding:8px 0}
 
 .export-actions{display:flex;gap:6px;flex-wrap:wrap}
 .export-actions button:disabled{opacity:.6;cursor:wait}
+#jahre .yInfoRow{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:0 0 .5rem}
+#jahre .yInfoBtn{display:inline-flex;align-items:center;gap:.45rem;min-height:36px;padding:6px 12px;border:1px solid #006b60;border-radius:999px;background:#fff;color:#006b60;font-size:13px;font-weight:600;line-height:1.2}
+#jahre .yInfoBtn:hover,#jahre .yInfoBtn:focus-visible{background:#deeee7}
+#jahre .yInfoBtn svg{width:16px;height:16px;flex:none}

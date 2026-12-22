@@ -1,4 +1,14 @@
-"""Export a consistent snapshot of German EU judgments. Run with python -m discovery.export."""
+"""Export a consistent snapshot of German EU judgments. Run with python -m discovery.export.
+
+==============================================================================
+WICHTIGER HINWEIS ZUR DOKUMENTATION
+==============================================================================
+Wenn an diesem Skript etwas geändert wird (insbesondere an `JUDGMENTS`,
+`FILTER`, `sections()` oder der Rechtsgebiets-/Volltextauswahl), MUSS die
+Methodik-Dokumentation in den Modalen „Wie werden diese Daten ermittelt" in
+`public/jahre.js`, `public/beteiligung.js` und `public/personen.js`
+entsprechend angepasst werden!
+"""
 import argparse
 from collections import Counter
 from datetime import date, datetime, timedelta
