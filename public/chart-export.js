@@ -115,5 +115,70 @@ async function downloadBar(spec,format){
  const {svg,width,height}=barFigure(spec),name=(spec.filename||'lawdb-beteiligungen').replace(/[^\p{L}\d-]+/gu,'-').replace(/-+/g,'-').slice(0,75);
  await exportSvg(svg,width,height,name,format,270);
 }
-const api={figure,download,barFigure,downloadBar};root.LawDBChartExport=api;if(typeof module!=='undefined')module.exports=api;
+function yearFigure(spec){
+ const years=spec.years||[],series=spec.series||[];
+ if(!years.length||!series.length) throw new Error('Keine Jahresdaten für den Export.');
+ const comparing=spec.mode==='lines',percent=!!spec.percent,partial=!!spec.partial,endYear=spec.endYear;
+ const width=1000,left=percent?88:72,right=964,plotW=right-left,plotH=300;
+ const title=wrap(spec.title||'Themen im Zeitverlauf',52),meta=wrap(spec.subtitle||'',94);
+ const top=108+title.length*34+Math.max(0,meta.length-1)*18,bottom=top+plotH;
+ const fmtVal=v=>percent?fmt(v)+' %':Number(v).toLocaleString('de-DE');
+ const totals=years.map((_,i)=>series.reduce((a,s)=>a+(s.values[i]||0),0));
+ const peak=Math.max(1,...(comparing?series.flatMap(s=>s.values.filter(v=>v!=null)):totals));
+ const tick=percent?Math.max(0.1,Math.ceil(peak*2.5)/10):Math.max(1,Math.ceil(peak/4));
+ const y=v=>bottom-plotH*v/(tick*4);
+ const step=plotW/years.length,barW=Math.min(step*0.8,80),x=i=>left+step*(i+0.5);
+ const cols=2,colW=(right-36)/cols;
+ const legendRows=Math.ceil(series.length/cols);
+ const footLines=(spec.footnotes||[]).flatMap(line=>wrap(line,105));
+ const legendY=bottom+58;
+ const footY=legendY+legendRows*22+16;
+ const height=footY+footLines.length*19+18;
+ const out=['<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="'+(height/width*180).toFixed(2)+'mm" viewBox="0 0 '+width+' '+height+'" role="img" aria-labelledby="year-title year-description">','<title id="year-title">'+xml(spec.title||'Themen im Zeitverlauf')+'</title><desc id="year-description">'+xml(spec.description||spec.subtitle||'')+'</desc>','<rect width="100%" height="100%" fill="white"/>','<g font-family="Arial, Helvetica, sans-serif" fill="#162d36">'];
+ const text=(tx,ty,value,size=15,extra='')=>out.push('<text x="'+tx+'" y="'+ty+'" font-size="'+size+'" '+extra+'>'+xml(value)+'</text>');
+ meta.forEach((s,i)=>{if(s)text(36,35+i*18,s,14,'font-weight="700" fill="#006b60"')});
+ title.forEach((s,i)=>text(36,78+i*34+Math.max(0,meta.length-1)*18,s,30,'font-family="Georgia, Times New Roman, serif"'));
+ for(let j=0;j<=4;j++){
+  const v=tick*j,gy=y(v);
+  out.push('<path d="M'+left+' '+gy.toFixed(1)+'H'+right+'" fill="none" stroke="'+(j===0?'#8fa3a0':'#d4dad7')+'"/>');
+  text(left-10,gy+5,fmtVal(v),13,'text-anchor="end" fill="#506367"');
+ }
+ years.forEach((year,i)=>{
+  if(!comparing){
+   let curTop=bottom;
+   for(const s of series){
+    const h=bottom-y(s.values[i]||0);curTop-=h;
+    if(h>0)out.push('<rect x="'+(x(i)-barW/2).toFixed(1)+'" y="'+curTop.toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" fill="'+s.color+'"/>');
+   }
+  }
+  if(i===years.length-1||(i%Math.ceil(56/step)===0&&(years.length-1-i)*step>48))
+   text(x(i).toFixed(1),bottom+26,year+(partial&&year===endYear?'*':''),13,'text-anchor="middle"');
+ });
+ if(comparing)series.forEach((s,j)=>{
+  let line='';
+  s.values.forEach((v,i)=>{
+   if(v==null)return;
+   line+=(i===0||s.values[i-1]==null?'M':'L')+x(i).toFixed(1)+' '+y(v).toFixed(1);
+   if(years.length<25||((i===0||s.values[i-1]==null)&&s.values[i+1]==null))
+    out.push('<circle cx="'+x(i).toFixed(1)+'" cy="'+y(v).toFixed(1)+'" r="2.8" fill="'+s.color+'"/>');
+  });
+  if(line)out.push('<path d="'+line+'" fill="none" stroke="'+s.color+'" stroke-width="2.3" stroke-linejoin="round"'+(j>=8?' stroke-dasharray="6 3"':'')+'/>');
+ });
+ series.forEach((s,j)=>{
+  const lx=36+(j%cols)*colW,ly=legendY+Math.floor(j/cols)*22;
+  if(comparing)out.push('<path d="M'+lx+' '+(ly-5)+'h24" fill="none" stroke="'+s.color+'" stroke-width="2.5"'+(j>=8?' stroke-dasharray="6 3"':'')+'/>');
+  else out.push('<rect x="'+lx+'" y="'+(ly-12)+'" width="18" height="12" fill="'+s.color+'" rx="2"/>');
+  const label=String(s.n||'')+(s.k?' ('+s.k+')':'');
+  const shortLabel=label.length>56?label.slice(0,55)+'…':label;
+  text(lx+(comparing?31:25),ly,shortLabel,13);
+ });
+ footLines.forEach((line,i)=>text(36,footY+i*19,line,13,'fill="#506367"'));
+ out.push('</g></svg>');
+ return {svg:out.join(''),width,height};
+}
+async function downloadYear(spec,format){
+ const {svg,width,height}=yearFigure(spec),name=(spec.filename||'lawdb-themen-zeitverlauf').replace(/[^\p{L}\d-]+/gu,'-').replace(/-+/g,'-').slice(0,75);
+ await exportSvg(svg,width,height,name,format,180);
+}
+const api={figure,download,barFigure,downloadBar,yearFigure,downloadYear};root.LawDBChartExport=api;if(typeof module!=='undefined')module.exports=api;
 })(typeof window==='undefined'?globalThis:window);

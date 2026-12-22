@@ -107,7 +107,8 @@ function renderYears(db,state,change){
     const title=comparing?'Themen im Zeitverlauf':name||'Alle Urteile';
     const headers=['Jahr',...series.map(s=>s.n),...(!comparing&&!court?['Gesamt']:[])];
     const values=shown.map((y,i)=>[y,...series.map(s=>s.values[i]),...(!comparing&&!court?[totals[i]]:[])]);
-    result.innerHTML='<div class="topline"><h2>'+esc(title)+'</h2><button id="yearCsv">CSV ↓</button></div>'+
+    result.innerHTML='<div class="topline"><h2>'+esc(title)+'</h2><div class="export-actions"><button id="yearSvg" type="button" title="Vektorgrafik, 180 mm breit">SVG ↓</button><button id="yearPng" type="button" title="Rastergrafik, 180 mm breit, 300 dpi">PNG ↓</button><button id="yearCsv" type="button">CSV ↓</button></div></div>'+
+      '<p id="yearExportStatus" class="note" role="status" hidden></p>'+
       '<div class="row"><strong>'+(comparing?(percent?'Anteil':'Anzahl der Urteile'):num(totals.reduce((a,b)=>a+b,0))+' Urteile')+' · '+from+' – '+to+'</strong><small>Tippen oder mit dem Finger entlangfahren</small></div>'+
       '<div id="yearGraph"></div><div class="yearStep"><button id="prevYear" aria-label="Vorheriges Jahr">←</button><strong id="currentYear"></strong><button id="nextYear" aria-label="Nächstes Jahr">→</button></div>'+
       '<div id="yearValue" aria-live="polite"></div>'+
@@ -187,6 +188,40 @@ function renderYears(db,state,change){
     get('nextYear').onclick=()=>show(index+1);
     plot();
     yearObserver=new ResizeObserver(plot);yearObserver.observe(graph);
+    const exportSpec=()=>{
+      const footnotes=[];
+      if(partial)footnotes.push('* '+end+' ist bis zum '+db.asof.split('-').reverse().join('.')+' erfasst.');
+      if(comparing){
+        if(percent)footnotes.push('Rechtsgebiete beziehen sich auf alle Urteile, automatische Themen auf die auswertbaren Texte. Fehlende Bezugsgrößen bleiben leer.');
+        footnotes.push('Mehrfachzuordnungen sind möglich.');
+      }else{
+        footnotes.push(kind==='Gesamt'?'Jedes Urteil zählt einmal, auch ohne deutschen Text.':kind==='Thema'?'Themen beruhen auf auswertbaren deutschen Texten. Ein Urteil kann mehreren Themen zugeordnet sein.':'Ein Urteil zählt einmal je CURIA-Rechtsgebiet, auch ohne deutschen Text. Mehrfachzuordnungen sind möglich.');
+      }
+      footnotes.push('Quelle: LawDB Discovery · Datenstand '+db.asof+' · '+from+' – '+to);
+      return {
+        title,
+        subtitle:[court||'Beide Gerichte',comparing?(percent?'Anteil in %':'Anzahl der Urteile'):num(totals.reduce((a,b)=>a+b,0))+' Urteile',from+' – '+to].join(' · '),
+        description:title+'. '+(court||'Beide Gerichte')+'. Datenstand '+db.asof+'.',
+        mode:comparing?'lines':'bars',
+        years:shown,
+        series,
+        percent,
+        partial,
+        endYear:end,
+        filename:'lawdb-'+(comparing?'themen-':'jahre-')+(percent?'anteile-':'anzahl-')+from+'-'+to,
+        footnotes
+      };
+    };
+    for(const [id,fmtName] of [['yearSvg','svg'],['yearPng','png']]){
+      const btn=get(id);
+      btn.onclick=async()=>{
+        const status=get('yearExportStatus');
+        btn.disabled=true;status.hidden=false;status.textContent='Grafik wird vorbereitet …';
+        try{await LawDBChartExport.downloadYear(exportSpec(),fmtName);status.textContent='Download vorbereitet · 180 mm'+(fmtName==='png'?' · 300 dpi':' · Vektorgrafik');}
+        catch(err){status.textContent='Export fehlgeschlagen: '+err.message;}
+        finally{btn.disabled=false;}
+      };
+    }
     get('yearCsv').onclick=()=>{
       const quoted=v=>'"'+String(v??'').replaceAll('"','""')+'"';
       const csv=[headers,...values.map(row=>row.map(v=>typeof v==='number'?String(+v.toFixed(4)).replace('.',','):v))].map(r=>r.map(quoted).join(';')).join('\r\n');

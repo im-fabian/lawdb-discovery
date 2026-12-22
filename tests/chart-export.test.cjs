@@ -27,3 +27,41 @@ test('barFigure creates valid standalone landscape SVG with escaped labels and l
  assert.ok(!govOnly.svg.includes('EU-Organ / -Einrichtung'));
  assert.throws(()=>barFigure({title:'Leer',rows:[]}),/Keine Daten/);
 });
+test('yearFigure creates valid standalone SVG for lines with gaps, dashed overflow and stacked bars',()=>{
+ const {yearFigure}=require('../public/chart-export.js');
+ const lines=yearFigure({
+  title:'Themen im Zeitverlauf',
+  subtitle:'Beide Gerichte · Anteil in % · 2020 – 2023',
+  mode:'lines',
+  years:[2020,2021,2022,2023],
+  percent:true,
+  partial:true,
+  endYear:2023,
+  series:[
+   {n:'Schutz & Daten',k:'Rechtsgebiet',color:'#006b60',values:[10,null,15,20]},
+   ...Array.from({length:8},(_,i)=>({n:'Thema '+i,k:'Thema',color:'#5751ad',values:[1,2,3,4]}))
+  ],
+  footnotes:['* 2023 ist unvollständig.','Quelle: LawDB Discovery']
+ });
+ parse(lines.svg);
+ assert.ok(lines.svg.includes('180mm'));
+ assert.ok(lines.svg.includes('Themen im Zeitverlauf'));
+ assert.ok(lines.svg.includes('Schutz &amp; Daten (Rechtsgebiet)'));
+ assert.ok(lines.svg.includes('2023*'));
+ assert.ok(lines.svg.includes('stroke-dasharray="6 3"'));
+ const firstLine=lines.svg.match(/<path d="([^"]*)" fill="none" stroke="#006b60"/)[1];
+ assert.equal((firstLine.match(/M/g)||[]).length,2);
+ const bars=yearFigure({
+  title:'Alle Urteile',
+  subtitle:'Beide Gerichte · 100 Urteile · 2020 – 2021',
+  mode:'bars',
+  years:[2020,2021],
+  percent:false,
+  series:[{n:'EuGH',color:'#006b60',values:[20,30]},{n:'EuG',color:'#b44b20',values:[25,25]}],
+  footnotes:['Quelle: LawDB Discovery']
+ });
+ parse(bars.svg);
+ assert.ok(bars.svg.includes('<rect '));
+ assert.ok(bars.svg.includes('Alle Urteile'));
+ assert.throws(()=>yearFigure({title:'Leer',years:[],series:[]}),/Keine Jahresdaten/);
+});
