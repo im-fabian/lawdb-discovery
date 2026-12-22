@@ -46,6 +46,53 @@ const Persons=(()=>{
 })();
 if(typeof module!=='undefined')module.exports=Persons;
 let personsData,personsPromise,personsToken=0,personsObserver;
+function buildPersonsMethodModalHtml(data,escape){
+ /* DOKU-SYNC: Inhalte müssen bei Änderungen in discovery/personen.py
+    oder discovery/export.py hier aktualisiert werden. */
+ const infoIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6.2h.01" stroke-linecap="round"/></svg>';
+ const btn='<div class="nInfoRow"><button type="button" class="nInfoBtn" id="nMethodOpen" aria-haspopup="dialog" aria-controls="nMethodModal">'+infoIcon+'<span>Wie werden diese Daten ermittelt?</span></button></div>';
+ const asof=escape(data.asof||'–');
+ const schema=escape(data.schema??1);
+ const modal='<dialog id="nMethodModal" class="bModal" aria-labelledby="nMethodModalTitle">'+
+  '<div class="bModalHead"><div><span class="tag">Methodik &amp; Datenquelle</span><h2 id="nMethodModalTitle">Wie werden diese Daten ermittelt?</h2></div><button type="button" class="bModalClose" id="nMethodClose" aria-label="Dialog schließen">Schließen ×</button></div>'+
+  '<div class="bModalBody">'+
+   '<p class="bModalLead">Diese Seite zeigt ausschließlich <strong>strukturiert aus InfoCuria / LawDB übernommene Verfahrensmetadaten</strong> — ohne Volltextanalyse oder Themenmodell. Datenstand: <strong>'+asof+'</strong> · Schema: <code>'+schema+'</code>. Jedes Urteil (einschließlich verbundener Rechtssachen mit gemeinsamem Urteil) zählt je Zuordnung genau einmal.</p>'+
+   '<h3>1. Datenquelle &amp; Auswahlfilter (<code>discovery/personen.py</code>, <code>discovery/export.py</code>)</h3>'+
+   '<p>Die Daten werden in einer konsistenten Read-Only-Snapshot-Transaktion (<code>REPEATABLE READ</code>) aus den Tabellen <code>courts</code>, <code>court_decisions</code>, <code>court_case_decision</code> und <code>court_cases</code> sowie optional dem Personenregister <code>curia_people</code> geladen:</p>'+
+   '<ul>'+
+    '<li><strong>Gericht:</strong> <code>courts.slug IN (\'eugh\', \'eug\')</code> → angezeigt als EuGH bzw. EuG.</li>'+
+    '<li><strong>Entscheidungstyp-Filter:</strong> <code>decision_type IN (\'ARRET\', \'ARRET_DR\', \'ARRET_NP\', \'ARRET_EXT\', \'JUDG\', \'JUDGMENT\')</code>. Verweise (z.&nbsp;B. <code>ARRET_REF</code>) und Beschlüsse sind dadurch ausgeschlossen.</li>'+
+    '<li><strong>Stichtag:</strong> <code>decision_date &lt;= Stichtag</code> (Parameter <code>--through</code>, Standard: Vortag in <code>Europe/Berlin</code>). Die Jahresachse zeigt stets das Entscheidungsjahr, nicht das Eingangsjahr der Vorlage.</li>'+
+    '<li><strong>Plausibilitätsprüfung:</strong> Doppelte ECLI-Nummern oder Entscheidungen nach dem Stichtag brechen den Export ab (<code>ValueError</code>), sodass der bisherige Datenstand erhalten bleibt.</li>'+
+   '</ul>'+
+   '<h3>2. Verwendete Felder &amp; Aufbereitung (<code>compile_report()</code>)</h3>'+
+   '<ul>'+
+    '<li><strong>Rechtsgebiete (<code>subjects</code>):</strong> <code>subject_matter_codes</code> und <code>subject_matter_labels</code>, vereinheitlicht über <code>canonical_subjects()</code>. Sprach-Fallback: <code>de</code> → <code>en</code> → erste vorhandene Sprache → Code. Mehrfachzuordnungen je Urteil sind möglich.</li>'+
+    '<li><strong>Vorlagestaat (<code>referring_countries</code>):</strong> <code>referring_country_code</code> (Großbuchstaben; <code>EL</code> → <code>GR</code>, <code>UK</code> → <code>GB</code>). Anzeige über die deutsche Länderliste (<code>COUNTRIES</code> in <code>discovery/observations.py</code>).</li>'+
+    '<li><strong>Vorlegendes Gericht (<code>referring_courts</code>):</strong> <code>referring_court</code> (Mehrfachleerzeichen normalisiert). Gruppierungsschlüssel: <code>&lt;Staat&gt;:&lt;kleingeschriebener Gerichtsname&gt;</code>.</li>'+
+    '<li><strong>Kammer / Spruchkörper (<code>chambers</code>):</strong> <code>formation_code</code> und <code>formation_labels</code>. Schlüssel: <code>&lt;slug&gt;:&lt;formation_code&gt;</code> (EuGH und EuG getrennt).</li>'+
+    '<li><strong>Berichterstatter (<code>rapporteurs</code>):</strong> <code>reporting_judge_code</code> und <code>reporting_judge_labels</code>, angereichert über <code>curia_people</code> (kanonischer Name und <code>nationality_codes</code>).</li>'+
+    '<li><strong>Generalanwalt (<code>advocates_general</code>):</strong> Primär aus <code>advocate_generals</code> (JSON-Liste). Fehlt diese Spalte oder ist sie leer, Rückfall auf <code>advocate_general_code</code> (getrennt an Leerzeichen; <code>advocate_general_labels</code> wird nur bei genau einem Code übernommen). Anreicherung ebenfalls über <code>curia_people</code>.</li>'+
+    '<li><strong>Personenregister-Fallback:</strong> Ist <code>curia_people</code> nicht vorhanden oder nicht lesbar (MySQL-Fehler <code>1142</code> / <code>1146</code>), werden die Verfahrensnamen ohne Nationalität verwendet und ein Warnhinweis eingeblendet.</li>'+
+   '</ul>'+
+   '<h3>3. Zählweise, Quoten &amp; Darstellung (<code>public/personen.js</code>)</h3>'+
+   '<ul>'+
+    '<li><strong>Verbundene Rechtssachen:</strong> Alle Zuordnungen eines Urteils werden dedupliziert (<code>unique(...)</code>), sodass jedes Urteil je Person, Kammer, Staat, Gericht oder Rechtsgebiet nur einmal zählt.</li>'+
+    '<li><strong>Jahresdiagramme:</strong> Stapelhöhen zählen die einzelnen Zuordnungen je Entscheidungsjahr; bei Mehrfachzuordnungen können sie die Zahl der Urteile übersteigen. Richter und Generalanwälte werden nach ihrem ersten erfassten Falljahr im gewählten Zeitraum sortiert (keine Amtszeiten).</li>'+
+    '<li><strong>Abdeckung &amp; Anteile:</strong> Die Abdeckungszeile nennt Urteile mit mindestens einer Angabe zur jeweiligen Rolle gegenüber allen Urteilen der Auswahl. Rechtsgebiets- und Rollenanteile beziehen sich ausschließlich auf Urteile mit bekannter Angabe zur selben Rolle; durch Mehrfachzuordnungen können Summen über 100&nbsp;% liegen.</li>'+
+    '<li><strong>Farbzuweisung:</strong> Deterministischer FNV-1a-Hash aus Dimension und ID, damit dieselbe Person oder Kammer über Filterwechsel hinweg ihre Farbe behält.</li>'+
+   '</ul>'+
+   '<h3>4. Grenzen der Auswertung</h3>'+
+   '<ul>'+
+    '<li>Die Angaben stammen aus den verknüpften <strong>Verfahren</strong> und belegen keine gesondert geprüfte Urteilsbesetzung.</li>'+
+    '<li>Vorlagen zählen Urteile mit Vorlagemetadaten, nicht neu eingegangene Vorabentscheidungsersuchen.</li>'+
+    '<li>Fehlende Angaben werden nicht ergänzt und belegen keine Nichtzuordnung.</li>'+
+    '<li>Rechtsgebietsanteile sind beschreibend und zeigen keine kausale Spezialisierung; Amtszeiten, Gericht, Fallmix und fehlende Angaben können Unterschiede erklären.</li>'+
+   '</ul>'+
+   '<p class="bModalNote"><strong>Hinweis für Pflege &amp; Nachvollziehbarkeit:</strong> Die Exportlogik liegt in <code>discovery/personen.py</code> und <code>discovery/export.py</code>. Bei Änderungen an SQL-Filtern, Feldern oder Zuordnungsregeln muss diese Beschreibung im Modal synchron angepasst werden.</p>'+
+  '</div></dialog>';
+ return btn+modal;
+}
 async function renderPersons(state,change){
  const host=document.getElementById('personen'),token=++personsToken;
  personsObserver?.disconnect();
@@ -72,11 +119,17 @@ async function renderPersons(state,change){
  const reverseSubject=reverseSubjects.find(s=>s.id===(state.nReverseSubject||state.nSubject))||reverseSubjects[0];
  const reverse=reverseSubject?Persons.subjectPeople(data,state,reverseSubject.id,reverseGroup):{total:0,covered:0,missing:0,rows:[]};
  const controls=field('Gericht','nCourt',opt('','Beide Gerichte',state.nCourt||'')+['EuGH','EuG'].map(c=>opt(c,c,state.nCourt)).join(''))+field('Rechtsgebiet','nSubject',opt('','Alle Rechtsgebiete',state.nSubject||'')+(data.subjects||[]).map(s=>opt(s.id,s.label,state.nSubject)).join(''))+['nFrom','nTo'].map((k,i)=>'<label>'+['Ab Jahr','Bis Jahr'][i]+'<input type="number" min="1950" max="2100" data-filter="'+k+'" value="'+esc(state[k]||'')+'"></label>').join('');
- host.innerHTML=(data.warnings?.length?'<p role="status" class="note">'+data.warnings.map(w=>esc(typeof w==='string'?w:JSON.stringify(w))).join(' · ')+'</p>':'')+'<div class="yearFilters">'+controls+'<button id="nReset">Zurücksetzen</button></div><p class="note">Datenstand '+esc(data.asof)+'. '+num(m.docs.length)+' Urteile in der Auswahl. Die Angaben stammen aus den verknüpften Verfahren; sie belegen keine gesondert geprüfte Besetzung jedes Urteils. Ein gemeinsames Urteil zählt einmal je Zuordnung, auch bei verbundenen Verfahren. Die Jahresachse zeigt das Entscheidungsjahr, nicht das Eingangsjahr der Vorlage. Fehlende Angaben werden nicht ergänzt.</p>'+
+ host.innerHTML=buildPersonsMethodModalHtml(data,esc)+(data.warnings?.length?'<p role="status" class="note">'+data.warnings.map(w=>esc(typeof w==='string'?w:JSON.stringify(w))).join(' · ')+'</p>':'')+'<div class="yearFilters">'+controls+'<button id="nReset">Zurücksetzen</button></div><p class="note">Datenstand '+esc(data.asof)+'. '+num(m.docs.length)+' Urteile in der Auswahl. Die Angaben stammen aus den verknüpften Verfahren; sie belegen keine gesondert geprüfte Besetzung jedes Urteils. Ein gemeinsames Urteil zählt einmal je Zuordnung, auch bei verbundenen Verfahren. Die Jahresachse zeigt das Entscheidungsjahr, nicht das Eingangsjahr der Vorlage. Fehlende Angaben werden nicht ergänzt.</p>'+
  Persons.dimensions.map(k=>'<section class="personPanel" id="n-'+k+'"><div class="topline"><h2>'+labels[k]+'</h2><button data-csv="'+k+'">CSV ↓</button></div><p class="note" data-coverage></p><div class="personGraph"></div><div class="personLegend"></div><div class="yearStep"><button data-prev aria-label="Vorheriges Jahr">←</button><label>Jahr<select data-year aria-label="Jahr auswählen"></select></label><button data-next aria-label="Nächstes Jahr">→</button></div><div data-values aria-live="polite"></div><details><summary>Alle Jahreszahlen als Tabelle</summary><div data-table></div></details></section>').join('')+
  '<section class="personPanel"><div class="topline"><h2>Gerichte mit den meisten Vorlagen</h2><button data-csv="referring_courts">CSV ↓</button></div><p class="note">Urteile mit mindestens einer Vorlage des Gerichts; verbundene Verfahren zählen je Gericht einmal. Alle erfassten Gerichte, nach Zahl absteigend.</p><div id="nCourts"></div></section>'+
  '<section class="personPanel"><h2>Rechtsgebiete und Zuordnungen</h2><div class="yearFilters">'+field('Vergleich nach','nGroup',['advocates_general','rapporteurs','chambers'].map(k=>opt(k,labels[k],group)).join(''))+field('Person / Kammer','nActor',actors.map(a=>opt(a.id,a.label+(a.nationality?' ('+a.nationality+')':''),actor?.id)).join(''))+'</div><p class="note">Anteil eines Rechtsgebiets an allen Urteilen der gewählten Person oder Kammer gegenüber dem Anteil in der gefilterten Auswahl mit Angaben zur selben Rolle. Mehrfachzuordnungen sind möglich. Diese beschreibenden Anteile zeigen keine kausale Spezialisierung; Amtszeiten, Gericht, Fallmix und fehlende Angaben können Unterschiede erklären.</p><button data-csv="subjects">CSV ↓</button><div id="nSubjects"></div></section>'+
  '<section class="personPanel" id="nReverse"><div class="topline"><h2>Wer bearbeitet dieses Rechtsgebiet?</h2><button data-csv="subjectPeople">CSV ↓</button></div><div class="yearFilters">'+field('Rechtsgebiet für diese Tabelle','nReverseSubject',reverseSubjects.map(s=>opt(s.id,s.label,reverseSubject?.id)).join(''))+field('Rolle','nReverseGroup',['advocates_general','rapporteurs','chambers'].map(k=>opt(k,labels[k],reverseGroup)).join(''))+'</div><p class="note">Gericht und Jahresgrenzen oben gelten auch hier. Das Rechtsgebiet wird für diese Tabelle separat gewählt. Gezählt werden Urteile mit verknüpften Verfahrensmetadaten; die Angaben belegen keine gesondert geprüfte Urteilsbesetzung. Mehrere Zuordnungen je Urteil sind möglich, daher können die Anteile zusammen über 100 % liegen.</p><div id="nSubjectPeople" aria-live="polite"></div></section>';
+ const methodModal=host.querySelector('#nMethodModal'),methodOpen=host.querySelector('#nMethodOpen'),methodClose=host.querySelector('#nMethodClose');
+ if(methodModal&&methodOpen){
+  methodOpen.onclick=()=>{if(typeof methodModal.showModal==='function')methodModal.showModal();else methodModal.setAttribute('open','');};
+  if(methodClose)methodClose.onclick=()=>methodModal.close();
+  methodModal.addEventListener('click',e=>{if(e.target===methodModal)methodModal.close();});
+ }
  host.querySelectorAll('[data-filter]').forEach(el=>el.onchange=()=>{
   const key=el.dataset.filter,patch={[key]:el.value};
   const preserve=key==='nReverseSubject'||key==='nReverseGroup';

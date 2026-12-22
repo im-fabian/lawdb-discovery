@@ -1,4 +1,13 @@
-"""Publish structured, case-level Curia metadata without texts or topic models."""
+"""Publish structured, case-level Curia metadata without texts or topic models.
+
+==============================================================================
+WICHTIGER HINWEIS ZUR DOKUMENTATION
+==============================================================================
+Wenn an diesem Skript etwas geändert wird (insbesondere SQL-Auswahlfilter,
+Felder, Fallbacks oder Normalisierungsregeln), MUSS die Methodik-Dokumentation
+im Modal „Wie werden diese Daten ermittelt" in `public/personen.js`
+entsprechend angepasst werden!
+"""
 import argparse
 from datetime import date, datetime, timedelta
 import json
