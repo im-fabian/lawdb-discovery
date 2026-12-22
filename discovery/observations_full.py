@@ -1,4 +1,25 @@
-"""Stream the judgment stock into a static, evidence-bearing observations index."""
+"""Überführt den gesamten Urteilsbestand in einen statischen, beleggebundenen Beteiligungsindex.
+
+==============================================================================
+WICHTIGER HINWEIS ZUR DOKUMENTATION
+==============================================================================
+Wenn an diesem Skript etwas geändert wird (insbesondere `QUARANTINE`, `ACCESSION`,
+Qualitätsprüfungen in `quality()`, SQL-Auswahlfilter aus `discovery/export.py`
+oder das Index-Schema), MUSS die Methodik-Dokumentation im Modal
+„Wie werden diese Daten ermittelt" in `public/beteiligung.js` entsprechend
+angepasst werden!
+
+Aufgabe dieses Skripts:
+    1. Lädt per konsistentem Read-Only-Snapshot alle deutschen Urteile von EuGH
+       und EuG bis zum Stichtag `--through` (Filter: `discovery/export.py`).
+    2. Prüft jedes Urteil vor der Textanalyse auf fehlende Texte, Platzhalter,
+       unleserliche OCR-/Kompakttexte und bekannte Quellkonflikte (`quality()`).
+    3. Extrahiert für alle `analysed`-Urteile die Beteiligungen über
+       `discovery/observations.py:extract()` und verifiziert jede Belegposition.
+    4. Schreibt den öffentlichen Index `observations.json` sowie unveränderliche
+       Einzelbeleg-Dateien unter `observations/<version>/<id>.json` (ohne
+       Volltexte zu veröffentlichen).
+"""
 import argparse
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
@@ -14,17 +35,35 @@ from zoneinfo import ZoneInfo
 from .observations import extract, VERSION, COUNTRIES, PATTERNS
 from .export import FILTER, JUDGMENTS, TEXTS
 
+# Manuell gesperrte Einzelfälle mit bekanntem Quellenproblem.
+# Die Prüfung erfolgt über die SHA-256-Prüfsumme des Rohtexts, damit ein
+# später korrigierter Quelltext automatisch wieder analysiert wird.
 QUARANTINE = {
  'ECLI:EU:C:1984:331': ('d549b860b2be4082ca89b4b5f967d79cccd4e40ff066eb6d7a6787693053e8cf', 'Angehängter Generalanwaltstext; Quellenprüfung offen'),
  'ECLI:EU:C:2007:648': ('6ca97a0a91291ff09d68f998f814b6d2e4aa2f26788ee0aafbdf7cb5c799ac99', 'Textdatum weicht von der Urteilsidentität ab; Quellenprüfung offen'),
 }
+
+# Beitrittsdaten zu den Europäischen Gemeinschaften bzw. der EU (ISO-Datum).
+# Grundlage für den Filter „Mitgliedstaaten zum Urteilsdatum" im Frontend.
+# Für GB wird zusätzlich das exklusive Austrittsdatum `2020-02-01` gesetzt.
 ACCESSION = {**dict.fromkeys(['BE','DE','FR','IT','LU','NL'],'1952-07-23'), **dict.fromkeys(['DK','IE','GB'],'1973-01-01'), 'GR':'1981-01-01', **dict.fromkeys(['ES','PT'],'1986-01-01'), **dict.fromkeys(['AT','FI','SE'],'1995-01-01'), **dict.fromkeys(['CY','CZ','EE','HU','LV','LT','MT','PL','SK','SI'],'2004-05-01'), 'BG':'2007-01-01','RO':'2007-01-01','HR':'2013-07-01'}
 
 def dump(path, data):
+    """Schreibt JSON kompakt in UTF-8 (ohne NaN/Infinity) und legt Elternordner an."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
 
 def quality(ecli, raw, decision_date=None):
+    """Prüft vor der Extraktion, ob ein Urteilstext verlässlich auswertbar ist.
+
+    Mögliche Statuswerte:
+        - `source_conflict`: ECLI-Jahr weicht vom Entscheidungsjahr ab, Dokument
+          liegt in `QUARANTINE`, oder abweichende ECLI in den ersten 1.200 Zeichen.
+        - `missing`: Kein Text vorhanden oder nur Leerzeichen.
+        - `reference`: Nur Platzhalter-/Verweistext ohne Urteilsinhalt.
+        - `dense`: Text >= 100 Zeichen, aber weniger als 1 % Leerzeichen.
+        - `analysed`: Text darf an `extract()` übergeben werden.
+    """
     identity=re.fullmatch(r'ECLI:EU:[CTF]:(\d{4}):\d+',ecli or '')
     if identity and decision_date is not None and identity[1]!=str(decision_date)[:4]:
         return 'source_conflict',[f'ECLI-Jahr {identity[1]} weicht vom Entscheidungsjahr {str(decision_date)[:4]} ab; Identitätsprüfung offen']
@@ -33,8 +72,8 @@ def quality(ecli, raw, decision_date=None):
     if len(raw)>=100 and raw.count(' ')*100<len(raw): return 'dense', []
     known=QUARANTINE.get(ecli)
     if known and sha256(raw.encode()).hexdigest()==known[0]: return 'source_conflict',[known[1]]
-    # An explicit different ECLI in the initial document heading is stronger than
-    # dates inside an abstract, contents table, quoted judgment or page footer.
+    # Eine explizit abweichende ECLI in der Dokumentüberschrift ist aussagekräftiger
+    # als Datumsangaben in Zusammenfassungen, Inhaltsverzeichnissen oder Zitaten.
     heading=re.search(r'(?im)^\s*ECLI:\s*(EU:[CTF]:\d{4}:\d+)\s*$',raw[:1200])
     if heading and ecli and 'ECLI:'+heading[1]!=ecli:
         return 'source_conflict',['ECLI in der Dokumentüberschrift weicht von den Metadaten ab']

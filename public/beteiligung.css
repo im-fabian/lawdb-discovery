@@ -24,3 +24,33 @@
 #beteiligung .bColLabelNum{display:block;padding-top:.35rem;font-size:.78rem;font-variant-numeric:tabular-nums;color:#162d36;text-align:center}
 #beteiligung .bColAxisNote{text-align:center;font-size:.82rem;color:#506367;margin:.25rem 0 0}
 @media(min-width:960px){#beteiligung .bColChart{min-width:100%;justify-content:space-between}#beteiligung .bColItem{flex:1 1 0;min-width:26px;max-width:44px;width:auto}}
+#beteiligung .bInfoRow{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:0 0 .5rem}
+#beteiligung .bInfoBtn{display:inline-flex;align-items:center;gap:.45rem;min-height:36px;padding:6px 12px;border:1px solid #006b60;border-radius:999px;background:#fff;color:#006b60;font-size:13px;font-weight:600;line-height:1.2}
+#beteiligung .bInfoBtn:hover,#beteiligung .bInfoBtn:focus-visible{background:#deeee7}
+#beteiligung .bInfoBtn svg{width:16px;height:16px;flex:none}
+dialog.bModal{width:min(920px,94vw);max-height:88vh;padding:0;border:1px solid #c8d5cd;border-radius:8px;background:#faf9f5;color:#162d36;box-shadow:0 24px 64px rgba(22,45,54,.24);overflow:hidden}
+dialog.bModal[open]{display:flex;flex-direction:column}
+dialog.bModal::backdrop{background:rgba(22,45,54,.52);backdrop-filter:blur(2px)}
+.bModalHead{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem;padding:1.1rem 1.4rem;border-bottom:1px solid #d4dad7;background:#fff}
+.bModalHead h2{margin:.2rem 0 0;font-size:clamp(22px,2.4vw,30px);line-height:1.15}
+.bModalClose{min-width:40px;min-height:40px;padding:6px 12px;font-size:14px;font-weight:600;border-color:#bac8c6;background:#fff;color:#162d36;flex:none}
+.bModalClose:hover{background:#deeee7}
+.bModalBody{padding:1.25rem 1.4rem 1.6rem;overflow-y:auto;line-height:1.58;font-size:15px}
+.bModalBody h3{margin:1.6rem 0 .55rem;font-size:21px;padding-top:.85rem;border-top:1px solid #d4dad7}
+.bModalBody h3:first-of-type{margin-top:.2rem;padding-top:0;border-top:0}
+.bModalBody h4{margin:1.05rem 0 .35rem;font:700 13px/1.4 system-ui,sans-serif;letter-spacing:.03em;text-transform:uppercase;color:#006b60}
+.bModalBody p{margin:.5rem 0}
+.bModalBody ul,.bModalBody ol{margin:.4rem 0 .8rem;padding-left:1.3rem}
+.bModalBody li{margin:.3rem 0}
+.bModalBody code{font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#eef3ef;color:#162d36;padding:1px 5px;border-radius:3px;word-break:break-word}
+.bModalBody pre{margin:.45rem 0 .9rem;padding:.75rem .9rem;background:#fff;border:1px solid #d4dad7;border-left:3px solid #006b60;border-radius:4px;overflow-x:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.bModalBody details{margin:.65rem 0;padding:.55rem .85rem;background:#fff;border:1px solid #d4dad7;border-radius:5px}
+.bModalBody summary{color:#006b60;font-size:14px;cursor:pointer}
+.bModalBody .bModalLead{padding:.85rem 1rem;background:#deeee7;border-radius:6px;margin:0 0 1rem;font-size:14px}
+.bModalBody .bModalNote{padding:.75rem .95rem;background:#fcf3ec;border-left:3px solid #a74320;border-radius:4px;margin:.85rem 0;font-size:13.5px}
+.bModalBody .bModalScroll{overflow-x:auto;margin:.5rem 0}
+.bModalBody table{width:100%;border-collapse:collapse;font-size:13px;background:#fff}
+.bModalBody th,.bModalBody td{padding:.5rem .65rem;border-bottom:1px solid #d4dad7;text-align:left;vertical-align:top;white-space:normal}
+.bModalBody th{background:#eef3ef;font-weight:650;position:static}
+.bModalBody td code{font-size:11.5px}
+@media(max-width:600px){.bModalHead,.bModalBody{padding:.9rem 1rem}}

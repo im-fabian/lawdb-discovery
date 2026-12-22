@@ -47,6 +47,104 @@ if(typeof module!=='undefined')module.exports=Participation;
 
 let participationData, participationPromise, participationRender=0;
 const participationDetails=new Map();
+function buildMethodModalHtml(data,escape){
+ /* DOKU-SYNC: Inhalte müssen bei Änderungen in discovery/observations.py,
+    discovery/observations_full.py, discovery/clean.py oder discovery/export.py
+    hier aktualisiert werden. */
+ const infoIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6.2h.01" stroke-linecap="round"/></svg>';
+ const btn='<div class="bInfoRow"><button type="button" class="bInfoBtn" id="bMethodOpen" aria-haspopup="dialog" aria-controls="bMethodModal">'+infoIcon+'<span>Wie werden diese Daten ermittelt?</span></button></div>';
+ const extractor=escape(data.extractor||'observations-de-10');
+ const asof=escape(data.asof||'–');
+ const instRows=[
+  ['institution:COM','Europäische Kommission',String.raw`\b(?:(?:EWG|EG)[ -‑–]kommission|europäischen?\s+kommission|(?:der|die)\s+kommission(?=\s*[,;]|\s+(?:und|sowie)\s+|\s+hat\s+erklärungen|$)|kommission\s+der\.?\s+(?:EWG|EG|europäischen\.?\s+(?:gem(?:e)?inschaft(?:en)?|wirtschaftsgemeinschaft)))\b`],
+  ['institution:EP','Europäisches Parlament',String.raw`\beuropäischen?\s+parlament(?:s)?\b`],
+  ['institution:EUCO','Europäischer Rat',String.raw`\beuropäischen?\s+rat(?:s|es)?\b`],
+  ['institution:COUNCIL','Rat der Europäischen Union',String.raw`\brat(?:s|es)?\s+der\s+europäischen\s+(?:union|gemeinschaften|wirtschaftsgemeinschaft)\b`],
+  ['institution:ECB','Europäische Zentralbank',String.raw`\beuropäischen?\s+zentralbank\b`],
+  ['institution:ECA','Europäischer Rechnungshof',String.raw`\b(?:europäischen?\s+rechnungshof(?:s|es)?|rechnungshof(?:s|es)?\s+der\s+europäischen\s+(?:union|gemeinschaften))\b`],
+  ['institution:CJEU','Gerichtshof der Europäischen Union',String.raw`\bgerichtshof(?:s|es)?\s+der\s+europäischen\s+(?:union|gemeinschaften)\b`],
+  ['body:FRA','Agentur der Europäischen Union für Grundrechte',String.raw`\bagentur\s+der\s+europäischen\s+union\s+für\s+grundrechte\b`],
+  ['body:EMA','Europäische Arzneimittel-Agentur',String.raw`\beuropäischen?\s+arzneimittel[ -‑–]agentur\b`],
+  ['body:EASA','Europäische Agentur für Flugsicherheit',String.raw`\beuropäischen?\s+agentur\s+für\s+flugsicherheit\b`],
+  ['body:EDPS','Europäischer Datenschutzbeauftragter',String.raw`\beuropäischen?\s+datenschutzbeauftragten\b`],
+  ['body:ENISA','ENISA',String.raw`\b(?:agentur\s+der\s+europäischen\s+union\s+für\s+cybersicherheit|ENISA)\b`],
+  ['body:ESA','EFTA-Überwachungsbehörde',String.raw`\b(?:EFTA[ -‑–]überwachungsbehörde|überwachungsbehörde\s+der\s+EFTA)\b`]
+ ].map(([id,label,rx])=>'<tr><td><strong>'+escape(label)+'</strong><br><code>'+escape(id)+'</code></td><td><code>'+escape(rx)+'</code></td></tr>').join('');
+ const modal='<dialog id="bMethodModal" class="bModal" aria-labelledby="bMethodModalTitle">'+
+  '<div class="bModalHead"><div><span class="tag">Methodik &amp; Datenquelle</span><h2 id="bMethodModalTitle">Wie werden diese Daten ermittelt?</h2></div><button type="button" class="bModalClose" id="bMethodClose" aria-label="Dialog schließen">Schließen ×</button></div>'+
+  '<div class="bModalBody">'+
+   '<p class="bModalLead">Diese Seite kombiniert <strong>direkt aus InfoCuria / LawDB übernommene Urteilsmetadaten</strong> mit <strong>regelbasiert aus den deutschen Urteilstexten ermittelten Beteiligungen</strong> (Erklärungen von Regierungen, EU-Organen, Agenturen und der EFTA-Überwachungsbehörde). Datenstand: <strong>'+asof+'</strong> · Extraktor: <code>'+extractor+'</code>. Jedes Urteil (einschließlich verbundener Rechtssachen mit gemeinsamem Urteil) zählt genau einmal.</p>'+
+   '<h3>1. Daten direkt aus InfoCuria / LawDB</h3>'+
+   '<p>Folgende Felder stammen ohne inhaltliche Veränderung aus der Datenbank (Snapshot bis zum Stichtag <code>--through</code>, Filter in <code>discovery/export.py</code>):</p>'+
+   '<ul>'+
+    '<li><strong>Gericht:</strong> <code>courts.slug IN (\'eugh\', \'eug\')</code> → angezeigt als EuGH bzw. EuG.</li>'+
+    '<li><strong>Entscheidungstyp-Filter:</strong> <code>decision_type IN (\'ARRET\', \'ARRET_DR\', \'ARRET_NP\', \'ARRET_EXT\', \'JUDG\', \'JUDGMENT\')</code>. Verweise (z.&nbsp;B. <code>ARRET_REF</code>) und Beschlüsse sind dadurch ausgeschlossen.</li>'+
+    '<li><strong>Entscheidungsdatum, ECLI / CELEX und Aktenzeichen:</strong> <code>decision_date &lt;= Stichtag</code>; Aktenzeichen verbundener Rechtssachen werden kommagetrennt zusammengeführt.</li>'+
+    '<li><strong>Rechtsgebiete:</strong> Amtliche Codes und deutsche Bezeichnungen (<code>subject_matter_codes</code>, <code>subject_matter_labels</code>).</li>'+
+    '<li><strong>Vorlagestaat:</strong> <code>referring_country_code</code>. Fehlt diese Angabe in der Quelle, bleibt die Herkunft „unbekannt“.</li>'+
+    '<li><strong>Deutscher Volltext:</strong> <code>decision_expressions</code> mit <code>language=\'de\'</code> und <code>variant=\'full_text\'</code> (dient nur zur internen Auswertung; veröffentlicht werden ausschließlich die erkannten Belegstellen, keine Volltexte).</li>'+
+   '</ul>'+
+   '<h3>2. Vorprüfung &amp; Ausschlussfilter (<code>discovery/observations_full.py</code>)</h3>'+
+   '<p>Vor der Textanalyse prüft <code>quality()</code> jeden Datensatz. Nur Urteile mit dem Status <code>analysed</code> gehen in die Beteiligungserkennung ein:</p>'+
+   '<ul>'+
+    '<li><strong><code>missing</code>:</strong> Kein Text vorhanden oder nur Leerzeichen.</li>'+
+    '<li><strong><code>reference</code>:</strong> Platzhalter-/Verweistext ohne Urteilsinhalt (exakt <code>urteil</code>, <code>tenor</code> oder <code>auszug</code> oder beginnend mit <code>Der vollständige Wortlaut eines für die</code>).</li>'+
+    '<li><strong><code>dense</code>:</strong> Komprimierter bzw. OCR-fehlerhafter Text mit mindestens 100 Zeichen und weniger als 1&nbsp;% Leerzeichen (<code>raw.count(\' \')*100 &lt; len(raw)</code>).</li>'+
+    '<li><strong><code>source_conflict</code>:</strong>'+
+     '<ul>'+
+      '<li>Das ECLI-Jahr weicht vom Entscheidungsjahr ab: <code>^ECLI:EU:[CTF]:(\\d{4}):\\d+$</code></li>'+
+      '<li>Eine abweichende ECLI steht in den ersten 1.200 Zeichen als Dokumentüberschrift: <code>(?im)^\\s*ECLI:\\s*(EU:[CTF]:\\d{4}:\\d+)\\s*$</code></li>'+
+      '<li>Manuell gesperrte Einzelfälle (<code>QUARANTINE</code>, per SHA-256-Prüfsumme des Rohtexts abgesichert): <code>ECLI:EU:C:1984:331</code> (angehängter Generalanwaltstext) und <code>ECLI:EU:C:2007:648</code> (Textdatum weicht von Urteilsidentität ab).</li>'+
+     '</ul>'+
+    '</li>'+
+   '</ul>'+
+   '<h3>3. Textbereinigung (<code>discovery/clean.py</code>)</h3>'+
+   '<p><code>clean_text()</code> entfernt HTML-Struktur (Block-Tags werden zu Zeilenumbrüchen; <code>head</code>, <code>style</code>, <code>script</code> entfallen), normalisiert nach Unicode NFC, löscht unsichtbare Zeichen (<code>\\u200b</code>, <code>\\u2060</code>, <code>\\ufeff</code>, <code>\\x00</code>) sowie weiche Trennstriche (<code>\\xad</code>) und entfernt reine Layout-/Metadatenzeilen (z.&nbsp;B. Trennlinien, Seitenzahlen, <code>EUR-Lex</code>-Köpfe, URLs, Kopfzeilen wie <code>URTEIL VOM …</code> und alleinstehende ECLI-Zeilen). Originalschreibweise und Randnummern bleiben erhalten, damit jede Belegposition exakt im Text verortbar ist.</p>'+
+   '<h3>4. Ermittlung der Beteiligungen: Abschnittserkennung (<code>discovery/observations.py</code>)</h3>'+
+   '<p>Eine Beteiligung wird <strong>nicht</strong> aus dem gesamten Urteilstext erraten, sondern ausschließlich aus zwei streng abgegrenzten formalen Textbereichen mit dem Flag <code>re.I</code> (Groß-/Kleinschreibung ignoriert) extrahiert:</p>'+
+   '<h4>Regel A · Erklärungsliste im Rubrum (<code>preamble-list</code>)</h4>'+
+   '<p>Der Suchbereich endet vor Beginn der Entscheidungsgründe — gesucht wird zuerst nach <code>\\bfolgendes\\s+urteil\\b</code>, hilfsweise nach <code>(?m)^\\s*\\[Rn\\.\\s*1\\]</code> oder <code>(?im)^\\s*(?:#{1,6}\\s+)?(?:tatbestand|entscheidungsgründe)\\s*(?:\\{#[^}]+\\})?\\s*$</code>. Auch wiederholte Listen (z.&nbsp;B. nach Wiedereröffnung) werden erfasst.</p>'+
+   '<pre>START = r\'\\b(?:unter\\s+berücksichtigung|nach\\s+anhörung)\\s+der\\s+(?:(?:schriftlichen|mündlichen)\\s+)?erklärungen\\b|\\bbeteiligte,\\s*die\\s+erklärungen\\s+abgegeben\\s+haben\\s*:\'\nSTOP  = r\'\\b(?:nach\\s+anhörung|aufgrund\\s+des\\s+(?:beschlusses|sitzungsberichts)|folgendes\\s+urteil|unter\\s+berücksichtigung\\s+der)\\b\'</pre>'+
+   '<p>Einzelne Einträge werden an Aufzählungszeichen, Semikolons oder bestimmten Zeilenumbrüchen getrennt (nicht an normalen Kommas innerhalb von Namen/Titeln):</p>'+
+   '<pre>divider = r\'(?:^|(?&lt;=\\s))[–—−‑•·-]\\s+|;\\s*|\\n(?=(?:der|des|von|Irlands|Irland|dem)\\s)\'</pre>'+
+   '<p>Anschließend werden Vertreterangaben abgeschnitten (<code>re.split(r\',?\\s+vertreten\\s+durch\\b\', evidence, flags=re.I)[0]</code>), damit Nationalitäten von Bevollmächtigten niemals als Regierungsbeteiligung zählen. Der bekannte Silbentrennungsfehler <code>(?i)\\b(spani|iri)\\s+(schen)\\b</code> wird zu <code>\\1\\2</code> normalisiert. Enthält ein Eintrag mehr als einmal <code>vertreten durch</code>, wird eine Prüfwarnung erzeugt.</p>'+
+   '<h4>Regel B · Historische Kostenentscheidung (<code>costs-explicit</code>)</h4>'+
+   '<p>Nur Kostenüberschriften in der <strong>zweiten Texthälfte</strong> (<code>heading.start() &gt;= len(text)//2</code>) werden berücksichtigt. Der Abschnitt endet bei <code>tenor</code> oder <code>aus diesen gründen</code> (maximal 6.000 Zeichen).</p>'+
+   '<pre>COST_HEAD = r\'(?im)^\\s*(?:#{1,6}\\s+)?(?:(?:\\[Rn\\.\\s*\\d+\\]|\\d+)[ .]*)?(?:kosten(?:entscheidung)?|zu den kosten)(?:\\s*:?(?:\\s*\\{#[^}\\n]+\\})?\\s*$|(?=\\s+KOSTEN\\b))\'</pre>'+
+   '<p>Der Text wird satzweise geprüft (<code>[^.]+(?:\\.|$)</code>). Ein Satz wird nur gewertet, wenn er <code>\\berklärungen\\b</code> <strong>und</strong> <code>\\b(?:eingereicht|abgegeben)\\b</code> enthält, <strong>keine</strong> Verneinung und <strong>keinen</strong> Bezug auf ein anderes Verfahren aufweist, und zusätzlich entweder eine Erstattungsformel oder die direkte Feststellungsformel trifft:</p>'+
+   '<pre>direct        = r\'^\\s*(?:KOSTEN\\s+)?(?:\\[Rn\\.\\s*\\d+\\]\\s*|\\d+\\s+)?DIE\\s+REGIERUNG\\b[^.]{0,900}\\bHABEN\\s+VOR\\s+DEM\\s+GERICHTSHOF\\s+ERKLÄRUNGEN\\s+ABGEGEBEN\\s*\\.?\\s*$\'\nreimbursement = r\'(?:erstatt|ersatz)\'\nforeign       = r\'\\b(?:ander(?:en|es|em)\\s+(?:urteils?|verfahrens?)|damaligen\\s+verfahren|früheren\\s+(?:urteil|verfahren))\\b\'\nnegation      = r\'\\bkeine(?:rlei)?\\s+(?:schriftlichen\\s+)?erklärungen\\b\'</pre>'+
+   '<h3>5. Akteurs-Erkennung (alle RegEx-Muster)</h3>'+
+   '<p>Jeder segmentierte Eintrag (<code>actor_text</code>) wird mit <code>re.I</code> gegen <code>PATTERNS</code> in <code>discovery/observations.py</code> abgeglichen. Die Prüfung umfasst 33 Staaten (EU-27, GB, NO, IS, LI, CH, TR), 7 EU-Organe, 5 EU-Agenturen/Stellen sowie die EFTA-Überwachungsbehörde. Regionalregierungen (z.&nbsp;B. flämische Regierung) werden bewusst <strong>nicht</strong> als Nationalstaat gezählt, lösen aber eine Prüfwarnung aus.</p>'+
+   '<h4>Grundmuster für Regierungen (<code>government:&lt;ISO&gt;</code>)</h4>'+
+   '<pre>pat = rf\'\\b(?:{adj}(?:e|en|er)(?:\\s+regierung|(?=\\s+und\\s+(?:der\\s+)?[a-zäöü]+\\s+regierung))|regierung\\s+(?:(?:des|der|von)\\s+)?(?:republik\\s+|königreichs?\\s+)?{noun})\\b\'</pre>'+
+   '<details><summary>Staatsnamen-Sonderregeln, Tippfehler-Varianten &amp; Zusatzregeln in Kostensätzen</summary>'+
+    '<ul>'+
+     '<li><strong>DE:</strong> <code>(?:bundesrepublik\\s+)?deutschland</code> sowie <code>\\b(?:bundesregierung|bundesrepublik\\s+deutschland)\\b</code></li>'+
+     '<li><strong>GB:</strong> <code>vereinigten\\s+königreichs(?:\\s+großbritannien\\s+und\\s+nordirland)?</code>, <code>\\bregierung\\s+des\\s+vereinigte(?:n|s)\\s+königs?reichs\\b</code> und Alleinstellung <code>\\b{noun}\\b</code></li>'+
+     '<li><strong>IE:</strong> zusätzlich Alleinstellung <code>\\b{noun}\\b</code> (Irland steht in Listen oft ohne „Regierung“)</li>'+
+     '<li><strong>SK:</strong> <code>(?:slowakischen\\s+republik|slowakei)</code> sowie <code>\\bslowakisch(?:e|en|er)\\s+republik\\b</code></li>'+
+     '<li><strong>GR:</strong> <code>(?:(?:hellenischen|griechischen)\\s+republik|griechenland)</code> sowie <code>\\bhellenisch(?:e|en|er)\\s+regierung\\b</code></li>'+
+     '<li><strong>CH:</strong> <code>\\bschweizerisch(?:e|en|er)\\s+eidgenossenschaft\\b</code> sowie <code>\\bschweizer\\s+regierung\\b</code></li>'+
+     '<li><strong>BE:</strong> <code>\\bkönigreichs?\\s+belgien\\b</code> · <strong>CY:</strong> <code>\\bzypriotisch(?:e|en|er)\\s+regierung\\b</code></li>'+
+     '<li><strong>HU:</strong> <code>\\bungarischem\\s+regierung\\b</code> · <strong>FR:</strong> <code>\\bfranzösich(?:e|en|er)\\s+regierung\\b</code> (beide fangen historische Tippfehler ab)</li>'+
+     '<li><strong>Weitere <code>noun</code>-Erweiterungen:</strong> NL (<code>(?:königreichs\\s+der\\s+)?niederlanden?</code>), CZ (<code>(?:tschechischen\\s+republik|tschechien)</code>), PT (<code>(?:portugiesischen\\s+republik|portugal)</code>), LI (<code>(?:fürstentums\\s+)?liechtenstein</code>), LU (<code>(?:großherzogtums\\s+)?luxemburg</code>), FR (<code>(?:französischen\\s+republik|frankreich)</code>), IT (<code>(?:italienischen\\s+republik|italien)</code>).</li>'+
+     '<li><strong>Nur in <code>costs-explicit</code>:</strong> Koordinierte Aufzählungen <code>\\b{adj}(?:e|en|er)(?=[^.;]{0,240}\\bregierung\\b)</code>, Länderlisten nach <code>\\bregierungen\\b</code> (<code>\\b{country_label}s?\\b</code>) sowie für den Rat <code>\\bdes\\s+rates\\s+und\\s+der\\s+kommission</code>.</li>'+
+     '<li><strong>Sonderregel für <code>institution:CJEU</code>:</strong> Treffer werden verworfen, wenn unmittelbar davor ein Forum-Ausdruck steht (<code>\\b(?:vor\\s+dem|bei\\s+dem|beim|am|an\\s+den|dem)\\s*$</code>).</li>'+
+    '</ul>'+
+   '</details>'+
+   '<details><summary>Alle RegEx-Muster für EU-Organe, EU-Einrichtungen &amp; EFTA-Überwachungsbehörde</summary>'+
+    '<div class="bModalScroll"><table><thead><tr><th>Akteur &amp; ID</th><th>RegEx-Muster (<code>re.I</code>)</th></tr></thead><tbody>'+instRows+'</tbody></table></div>'+
+   '</details>'+
+   '<h3>6. Mitgliedschaftsfilter, Quoten &amp; Grenzen</h3>'+
+   '<ul>'+
+    '<li><strong>EU-/EG-Beitrittsdaten (<code>ACCESSION</code>):</strong> BE, DE, FR, IT, LU, NL (<code>1952-07-23</code>); DK, IE, GB (<code>1973-01-01</code>); GR (<code>1981-01-01</code>); ES, PT (<code>1986-01-01</code>); AT, FI, SE (<code>1995-01-01</code>); CY, CZ, EE, HU, LV, LT, MT, PL, SK, SI (<code>2004-05-01</code>); BG, RO (<code>2007-01-01</code>); HR (<code>2013-07-01</code>). Austrittsdatum GB exklusiv: <code>2020-02-01</code>.</li>'+
+    '<li><strong>Quotenberechnung:</strong> Anzahl der Urteile mit Nachweis geteilt durch alle auswertbaren Urteile (<code>status === \'analysed\'</code>) in der aktuellen Filterauswahl; bei Mitgliedstaaten begrenzt auf deren Mitgliedschaftszeitraum zum Urteilsdatum.</li>'+
+    '<li><strong>Grenzen:</strong> Ein fehlender Treffer bedeutet <em>keine festgestellte Nichtbeteiligung</em>. Prozessparteien oder Streithelfer werden allein durch ihre Rolle nicht gezählt. Unbekannte Akteursnennungen im Rubrum werden als Prüfwarnung vermerkt (<code>\\b(?:regierung|kommission|rat|parlament|agentur|behörde)\\b</code>).</li>'+
+   '</ul>'+
+   '<p class="bModalNote"><strong>Hinweis für Pflege &amp; Nachvollziehbarkeit:</strong> Die Extraktionslogik liegt in <code>discovery/observations.py</code> und <code>discovery/observations_full.py</code> (ergänzt durch <code>discovery/clean.py</code> und <code>discovery/export.py</code>). Bei Änderungen an Filtern oder RegEx-Mustern muss diese Beschreibung im Modal synchron angepasst werden.</p>'+
+  '</div></dialog>';
+ return btn+modal;
+}
 async function renderParticipation(state,change){
  const host=document.getElementById('beteiligung'), token=++participationRender;
  const escape=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -118,7 +216,13 @@ async function renderParticipation(state,change){
  const chartRowsHtml=chartRows.length?'<div class="bColScroll"><div class="bColChart" role="list" aria-label="'+escape(chartTitle)+'">'+chartRows.map((a,i)=>{const hPct=a.count?Math.max(1.5,Math.min(100,100*a.count/chartMax)):0;const tip=view==='ranking'?a.fullLabel+': '+n(a.count)+' Verfahren ('+a.rate+' der Verfahren mit Beteiligung)':a.fullLabel+': '+n(a.count)+' Urteile ('+a.rate+')';const labelHtml=horizontalLabels?'<span class="bColLabelNum">'+escape(a.label)+'</span>':'<span class="bColLabelWrap"><span class="bColLabel">'+escape(a.label)+'</span></span>';return '<button type="button" class="bColItem" role="listitem" data-chart-item="'+i+'" title="'+escape(tip)+'"><span class="bColVal">'+(a.count?n(a.count):'0')+'</span><span class="bColTrack" aria-hidden="true"><span class="bColFill '+(a.kind==='government'?'is-gov':'is-inst')+'" style="height:'+hPct+'%"></span></span>'+labelHtml+'</button>';}).join('')+'</div></div>'+(horizontalLabels&&xAxisLabel?'<p class="bColAxisNote">'+escape(xAxisLabel)+'</p>':''):'<p class="note">Keine Daten für diese Auswahl.</p>';
  const toggleBtnHtml=showKindToggle?'<button type="button" class="bToggleBtn" id="bOnlyGovToggle" aria-pressed="'+onlyGov+'">'+(onlyGov?'Alle Akteure zeigen':'Kommission &amp; EU-Organe ausblenden')+'</button>':'';
  const chartPanel='<section class="bChartPanel" id="bChartPanel"><div class="topline"><h2>'+escape(chartTitle)+'</h2><div class="export-actions">'+toggleBtnHtml+'<button type="button" id="bExportSvg" title="Vektorgrafik im Querformat, 270 mm breit"'+(!chartRows.length?' disabled':'')+'>SVG ↓</button><button type="button" id="bExportPng" title="Querformat, 270 mm breit, 300 dpi"'+(!chartRows.length?' disabled':'')+'>PNG ↓</button></div></div><p id="bExportStatus" class="note" role="status" hidden></p><p class="note">'+escape(chartDesc)+'</p><dl class="bChartKpis">'+chartStats.map(s=>'<div><dt>'+escape(s.label)+'</dt><dd>'+escape(s.value)+'</dd></div>').join('')+'</dl>'+(hasGov&&hasInst?'<div class="bChartLegend" aria-hidden="true"><span><i style="background:#006b60"></i>Regierung / Mitgliedstaat</span><span><i style="background:#a74320"></i>EU-Organ / -Einrichtung</span></div>':'')+chartRowsHtml+'</section>';
- host.innerHTML='<nav class="bTabs" aria-label="Beteiligungsauswertung">'+tabs.map(([v,l])=>'<button data-view="'+v+'" aria-pressed="'+(view===v)+'">'+l+'</button>').join('')+'</nav><div class="bFilters">'+controls+'</div><p class="note">Datenstand '+escape(data.asof)+' · '+n(m.docs.length)+' Urteile in der Auswahl · '+n(m.usable.length)+' auswertbare Texte · '+n(m.participatedCount)+' mit Beteiligung ('+escape(rate(m.participatedCount,m.usable.length))+') · '+n(missing)+' ausgeschlossen oder ohne auswertbaren Text, darunter '+n(issues)+' mit Quellkonflikt. Ein gemeinsames Urteil zählt einmal.</p>'+chartPanel+'<div id="bResults"></div><section id="bEvidence" aria-live="polite"></section><details class="bMethod"><summary>Bezugsgrößen und Grenzen</summary><p>Gezählt werden ausdrücklich belegte Erklärungen. Kein erkannter Nachweis bedeutet keine festgestellte Nichtbeteiligung. Prozessparteien oder Streithelfer werden durch ihre Rolle allein nicht gezählt. Die Mitgliedschaft wird am Urteilsdatum eingeordnet; dieses kann vom Zeitpunkt der Erklärung abweichen. Frühere Gemeinschaften sind eingeschlossen. Drittstaaten und EU-Einrichtungen bleiben getrennt erkennbar.</p><p>Quoten teilen die Urteile mit Nachweis durch alle auswertbaren Urteile der jeweiligen Auswahl. Bei Mitgliedstaaten umfasst die Bezugsgröße nur die Mitgliedschaftszeit der Regierung. Rechtsgebiete und Vorlagestaaten können mehrfach zugeordnet sein; Zeilen summieren sich deshalb nicht zwingend zum Gesamtergebnis. Unbekannte Vorlagestaaten sind eine eigene Gruppe und belegen kein bestimmtes Verfahren. Rechtsgebietsmuster sind explorativ und können auf Fallzusammensetzung oder Textabdeckung beruhen.</p><p>Texte mit erkanntem Quellkonflikt werden ausgeschlossen. Fehlende Texte, Verweise und nicht auswertbare Texte bleiben in der Abdeckungszahl sichtbar.</p></details>';
+ host.innerHTML=buildMethodModalHtml(data,escape)+'<nav class="bTabs" aria-label="Beteiligungsauswertung">'+tabs.map(([v,l])=>'<button data-view="'+v+'" aria-pressed="'+(view===v)+'">'+l+'</button>').join('')+'</nav><div class="bFilters">'+controls+'</div><p class="note">Datenstand '+escape(data.asof)+' · '+n(m.docs.length)+' Urteile in der Auswahl · '+n(m.usable.length)+' auswertbare Texte · '+n(m.participatedCount)+' mit Beteiligung ('+escape(rate(m.participatedCount,m.usable.length))+') · '+n(missing)+' ausgeschlossen oder ohne auswertbaren Text, darunter '+n(issues)+' mit Quellkonflikt. Ein gemeinsames Urteil zählt einmal.</p>'+chartPanel+'<div id="bResults"></div><section id="bEvidence" aria-live="polite"></section><details class="bMethod"><summary>Bezugsgrößen und Grenzen</summary><p>Gezählt werden ausdrücklich belegte Erklärungen. Kein erkannter Nachweis bedeutet keine festgestellte Nichtbeteiligung. Prozessparteien oder Streithelfer werden durch ihre Rolle allein nicht gezählt. Die Mitgliedschaft wird am Urteilsdatum eingeordnet; dieses kann vom Zeitpunkt der Erklärung abweichen. Frühere Gemeinschaften sind eingeschlossen. Drittstaaten und EU-Einrichtungen bleiben getrennt erkennbar.</p><p>Quoten teilen die Urteile mit Nachweis durch alle auswertbaren Urteile der jeweiligen Auswahl. Bei Mitgliedstaaten umfasst die Bezugsgröße nur die Mitgliedschaftszeit der Regierung. Rechtsgebiete und Vorlagestaaten können mehrfach zugeordnet sein; Zeilen summieren sich deshalb nicht zwingend zum Gesamtergebnis. Unbekannte Vorlagestaaten sind eine eigene Gruppe und belegen kein bestimmtes Verfahren. Rechtsgebietsmuster sind explorativ und können auf Fallzusammensetzung oder Textabdeckung beruhen.</p><p>Texte mit erkanntem Quellkonflikt werden ausgeschlossen. Fehlende Texte, Verweise und nicht auswertbare Texte bleiben in der Abdeckungszahl sichtbar.</p></details>';
+ const methodModal=host.querySelector('#bMethodModal'),methodOpen=host.querySelector('#bMethodOpen'),methodClose=host.querySelector('#bMethodClose');
+ if(methodModal&&methodOpen){
+  methodOpen.onclick=()=>{if(typeof methodModal.showModal==='function')methodModal.showModal();else methodModal.setAttribute('open','');};
+  if(methodClose)methodClose.onclick=()=>methodModal.close();
+  methodModal.addEventListener('click',e=>{if(e.target===methodModal)methodModal.close();});
+ }
  const conflicts=m.docs.filter(d=>d.status==='source_conflict');
  if(conflicts.length)host.querySelector('.bMethod').insertAdjacentHTML('beforeend','<h3>Ausgeschlossene Quellkonflikte</h3>'+conflicts.slice(0,100).map(d=>'<button class="bDoc" data-conflict="'+escape(d.id)+'">'+escape(d.date+' · '+(d.ecli||d.case_number))+'</button>').join(''));
  host.querySelectorAll('[data-conflict]').forEach(b=>b.onclick=()=>change({bDoc:b.dataset.conflict}));
