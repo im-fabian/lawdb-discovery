@@ -393,8 +393,30 @@ $$\text{workers} = \max\!\left(1,\; \min\!\left(\left\lfloor\frac{\text{CPUs}}{4
 | **Textstellen-BERTopic** (`passages.sh`) | Bis zu 16.000 eindeutige Textblöcke (Tokenfenster bis 480 Tokens gemittelt) | Training direkt; Rest per 5-NN-Mehrheit (`≥ 3/5` und `≥` unteres Dezil), sonst `-1` |
 
 - **PCA-Themenkarte:** Die 2D-Projektion für den Browser wird pro Ausgabe neu berechnet und getrennt von den eingefrorenen Themenmodellen gespeichert.
-- **Wortfolgen (N-Gramme):** Suche nach 3–8 Wörtern auf einer Stichprobe von bis zu 1.200 Urteilen (max. 30.000 Zeichen je Text, max. 160 Kandidaten). Die anschließende Zählung erfolgt pro Urteil im gesamten Korpus.
-- **Detailreihen:** Für Rechtsgebiete ab **150 Urteilen** werden bis zu **8 Themen** und **12 Formulierungen** mit jeweils mindestens **5 Treffern** erstellt.
+#### Formulierungskatalog ab Version 2
+
+EuGH und EuG erhalten jeweils eigene Kataloge für **erkannte Gründe** und **Volltexte**. Pro Kombination werden alle auswertbaren Dokumente ohne Längenlimit durchsucht. Nur die Spalte `text` dient weiterhin als Grundlage für die Themenanalyse.
+
+- `reasons_text` enthält nur Auszüge mit erkannter Überschrift der Gründe. Die Segmentierung behält Abschnitte zu Gründen, Zulässigkeit und Zuständigkeit. Erkennbares Parteivorbringen, Sachverhalt, Rechtsrahmen, Kosten und Tenor entfallen. Zitate und indirekte Rede bleiben möglich. Leere Ergebnisse zählen nicht zum Nenner.
+- `full_text` enthält den gesamten verfügbaren deutschen Text einschließlich Rubrum und Tenor. Fehlende Texte und bloße Verweise bleiben leer. Pro Quartal zählen Trefferurteile je Textgrundlage genau einmal. Die Abdeckung bezieht sich auf alle Urteile derselben Gruppe.
+- `discovery/phrases.py` zerlegt den Text in Folgen von 3 bis 8 Tokens. Führende Randnummern entfallen, Ziffernfolgen werden zu `#`, bekannte Abkürzungen wie Art. und Abs. unterbrechen die Folge nicht. Casefolding vereinheitlicht Großschreibung und ß/ss. Die Belege verwenden Originalpositionen. Filter schließen bestimmte offene Endungen und reine Funktionswort- oder Zitierfolgen aus.
+- Komprimierte Partitionen im privaten Arbeitsverzeichnis gruppieren nach den ersten drei Tokens. Erst nach vollständiger Dokumentzählung werden sortierte Listen zusammengeführt. Reihenfolge und Hashkollisionen beeinflussen die Zählung nicht.
+- Je Gericht und Textgrundlage werden bis zu 8 kuratierte, 150 insgesamt häufige und je 50 zusätzliche jüngere und ältere Wendungen aufgenommen. Das jüngere Fenster umfasst das Stichtagsjahr und vier Vorjahre. Mindestens fünf Urteile im jeweiligen Fenster sind erforderlich. Bei Gleichstand haben längere Folgen Vorrang, danach entscheidet die alphabetische Reihenfolge. Zusammenhängende Teilfolgen werden bei mindestens 90 % Überdeckung der Trefferurteile zusammengefasst.
+- Frühere Einträge derselben Version bleiben im Katalog. Nur `general` und `curated` werden auf Signale geprüft. `recent`, `historic` und `retained` bleiben wegen der zeitabhängigen Auswahl deskriptiv.
+- **Detailreihen:** Für Rechtsgebiete ab **150 Urteilen** werden bis zu **8 Themen** und **12 Formulierungen je Textgrundlage** mit jeweils mindestens **5 Treffern** erstellt.
+
+#### Formulierungen aus dem Download reproduzieren
+
+Der Monatslauf ergänzt vor der Komprimierung in genau einer Zeile je Gericht die JSON-Spalte `phrase_catalog` mit Stichtag, Version und Auswahlgrund jeder Wendung in `reasons` und `all`. Bei der Wiederholung verwendet der Build diesen Katalog und prüft den Stichtag. Für die Formulierungsreihen sind keine Themenmodelle erforderlich. In einem leeren Arbeitsverzeichnis mit installiertem Projekt lässt sich die Auswertung so wiederholen.
+
+```bash
+gzip -dc lawdb-discovery-corpus.parquet.gz > corpus.parquet
+printf '%s' '{"topics":{},"model":"Nur Formulierungen"}' > topics.json
+through=$(python -c 'import json, pyarrow.parquet as pq; print(next(json.loads(v)["asof"] for v in pq.read_table("corpus.parquet",columns=["phrase_catalog"])["phrase_catalog"].to_pylist() if v))')
+python -m discovery.build corpus.parquet topics.json replay "$through"
+```
+
+In `replay/latest.json` die Reihen mit `type == "Formulierung"` vergleichen. Für die übrigen Ansichten, insbesondere Themen und Karte, werden die ursprünglichen Modellzuordnungen benötigt. Der separate Volltextexport der Textstellenanalyse bleibt unverändert.
 
 ### Statistische Signalprüfung
 
@@ -411,10 +433,18 @@ flowchart TD
     BIC -- Ja --> PELT["PELT (binomiale Log-Likelihood,<br/>min_size=4, jump=1)"]
     PELT --> FISH["Exakter Fisher-Test<br/>(≥ 4 aktive Quartale & ≥ 30 Fälle/Seite)"]
     E --> FISH
-    FISH --> CORR["Bonferroni über Schnittpunkte<br/>+ Benjamini-Hochberg über alle Reihen"]
-    CORR --> BS["Historisch: q ≤ 0,05 &<br/>Bootstrap-Stabilität ≥ 0,80 (±2 Q.)"]
+    FISH --> CORR["Bonferroni für Bruchsuche<br/>BH je Testgruppe, BY zum Vergleich"]
+    CORR --> BS["Historisch: q ≤ 0,05 &<br/>500 Bootstrap-Läufe, Stabilität ≥ 0,80 (±2 Q.)"]
     CORR --> ES["Früh: q ≤ 0,10<br/>(kein Bootstrap; durch nahen Bruch unterdrückt)"]
 ```
+
+Für einen Block der Länge L gibt es L − 7 mögliche Einzelbrüche. Bei mehreren Brüchen zählt der Fisher-Test lokale Tripel aus linker Grenze, Schnitt und rechter Grenze. Bei vier Quartalen Mindestabstand sind dies höchstens C(L − 5, 3) Tripel. Der zusätzliche Faktor 2 × Blockzahl berücksichtigt beide Sucharten und alle Blöcke. Der frühe Vergleich hat einen festen Schnitt.
+
+**Zeitliche Stabilität des Strukturbruchs**
+
+Der parametrische Bootstrap simuliert den ganzen zusammenhängenden Block mit den geschätzten Segmentanteilen und festen Quartalsumfängen. PELT segmentiert 500-mal neu. Mindestens 400 Läufe müssen eine Grenze innerhalb von ±2 Quartalen mit jeweils mindestens vier aktiven Quartalen und 30 Beobachtungen pro Seite liefern. Fisher-Test und Mehrfachkorrektur werden im Bootstrap nicht wiederholt. Bei 470 Treffern in 500 Simulationen beträgt die zeitliche Stabilität 94 %. Sie beschreibt die Robustheit der zeitlichen Einordnung unter den Modellannahmen. Daraus lässt sich keine Wahrscheinlichkeit für einen Wandel der Rechtsprechung ableiten.
+
+BH bestimmt die Anzeige, BY dient als strengere Sensitivitätsanalyse. Die Rangbildung verwendet das Minimum je Reihe, getrennt nach Gericht, Signalart und Testgruppe (Gründe, Volltexte, übrige Reihen). Ausgesiebte Reihen gehen mit 1 ein. Für einzelne Brüche folgt daraus keine Garantie über die Fehlerquote. Das deskriptive 95-%-Intervall nach Newcombe mit Wilson-Grenzen beschreibt die Änderung in Prozentpunkten bei festen Intervallen und berücksichtigt die nachträgliche Auswahl der Zeiträume nicht.
 
 - **Interpretation:** Die Auswahl ist explorativ. Unterschiede in der Fallzusammensetzung, Übersetzungspraxis oder Datenabdeckung können statistische Signale erklären. Textbelege sind kurze Ausschnitte und erlauben keine automatische Aussage über dogmatische Änderungen.
 

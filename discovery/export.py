@@ -13,6 +13,7 @@ import argparse
 from collections import Counter
 from datetime import date, datetime, timedelta
 from hashlib import sha256
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -108,7 +109,7 @@ def judgment(row, metadata, *, full=False):
         text, tenor, section = sections(row["content_plain"])
     ecli = (row["ecli"] or "").strip()
     key = ecli or (row["celex"] or "").strip()
-    return dict(
+    doc = dict(
         id=row["id"], ecli=ecli, date=row["decision_date"].isoformat(),
         court="EuGH" if row["slug"] == "eugh" else "EuG",
         case_number=", ".join(numbers), subjects=list(labels.values()), codes=list(labels),
@@ -117,6 +118,13 @@ def judgment(row, metadata, *, full=False):
         text=text, tenor=tenor, section=section, text_origin=row["text_origin"] or "",
         text_hash=sha256(text.encode()).hexdigest() if text else "",
     )
+    if not full:
+        # Both views come from the same consistent read. Keep the ordinary
+        # text column and its hash unchanged for topics and earlier readers.
+        from .phrase_source import reasons
+        doc["reasons_text"] = reasons(text) if section == "reasons" else ""
+        doc["full_text"] = (row["content_plain"] or "").strip() if text else ""
+    return doc
 
 
 def stream(db, through, *, full=False):
@@ -146,6 +154,15 @@ def write_snapshot(rows, output):
             "text", "tenor", "section", "text_origin", "text_hash",
         )),
     ])
+    # Inspect a single row without materialising the database cursor. Plain
+    # --full exports and legacy inputs retain the original schema.
+    rows = iter(rows)
+    first = next(rows, None)
+    if first is not None:
+        for column in ("reasons_text", "full_text"):
+            if column in first:
+                schema = schema.append(pa.field(column, pa.string()))
+        rows = chain((first,), rows)
     output.parent.mkdir(parents=True, exist_ok=True)
     counts = Counter()
     with NamedTemporaryFile(dir=output.parent, delete=False) as fd:
@@ -188,7 +205,8 @@ def main():
         cursorclass=pymysql.cursors.SSDictCursor, charset="utf8mb4", autocommit=True,
         connect_timeout=15, read_timeout=180,
     ) as db:
-        counts = write_snapshot(stream(db, args.through, full=args.full), args.output)
+        rows = stream(db, args.through, full=args.full)
+        counts = write_snapshot(rows, args.output)
     print(json.dumps({"through": args.through.isoformat(), "total": sum(counts.values()), "sections": counts}))
 
 

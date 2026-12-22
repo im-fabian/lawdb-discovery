@@ -92,3 +92,59 @@ class BuildTests(unittest.TestCase):
             with patch.object(Path, 'replace', side_effect=OSError), self.assertRaises(OSError):
                 publish({'asof':'2025-01-31'}, root)
             self.assertEqual(previous, {p.name:p.read_bytes() for p in root.iterdir()})
+
+
+class IndependentCatalogTests(unittest.TestCase):
+    def test_replay_with_separate_scopes_and_courts(self):
+        from discovery.phrase_source import with_catalog
+        from unittest.mock import patch
+
+        with TemporaryDirectory() as tmp:
+            source = Path(tmp) / "analysis.parquet"
+            download = Path(tmp) / "download.parquet"
+            docs = list(corpus())
+            for i, row in enumerate(docs):
+                formula = ("Dies ist der Fall." if i % 2 else "Nach ständiger Rechtsprechung.")
+                body = formula if i >= 200 else "Eine ältere Formel."
+                row.update(text=body, reasons_text=body, full_text="Entgegen dem Vorbringen. " + body)
+                if i % 20 in (0, 1):
+                    row.update(section="partial", reasons_text="")
+            write_snapshot(docs, source)
+            topics = {"model": "Test", "topics": {}}
+            when = date(2014, 12, 31)
+            result = analyze(source, topics, when)
+            cat = result["phraseCatalog"]
+            self.assertIn("dies ist der fall", cat["EuG"]["reasons"])
+            self.assertNotIn("dies ist der fall", cat["EuGH"]["reasons"])
+            self.assertNotIn("entgegen dem vorbringen", cat["EuG"]["reasons"])
+            self.assertIn("entgegen dem vorbringen", cat["EuG"]["all"])
+            selected = {r["scope"]: r for r in result["series"]
+                        if r["label"] == "dies ist der fall" and not r["subject"]}
+            self.assertEqual(selected["reasons"]["quarters"][-1], [10, 9, 9])
+            self.assertEqual(selected["all"]["quarters"][-1], [10, 10, 10])
+            self.assertNotIn("Vorbringen", selected["reasons"]["examples"][0]["snippet"])
+            self.assertIn("Vorbringen", selected["all"]["examples"][0]["snippet"])
+            self.assertNotEqual(selected["reasons"]["key"], selected["all"]["key"])
+            with_catalog(source, download, cat, asof=when)
+            with self.assertRaisesRegex(ValueError, "Stichtag"):
+                analyze(download, topics, date(2015, 1, 1))
+            with patch("discovery.build.candidates", side_effect=AssertionError):
+                self.assertEqual(analyze(download, topics, when), result)
+            # Changing every EuG text must leave the EuGH ranking, q values
+            # and examples exactly as before, even in subject subgroups.
+            for row in docs:
+                if row["court"] == "EuG":
+                    row.update(text="Andere neue Texte.", reasons_text="", full_text="Andere neue Texte.")
+            write_snapshot(docs, source)
+            changed = analyze(source, topics, when)
+            self.assertEqual([r for r in result["series"] if r["court"] == "EuGH"],
+                             [r for r in changed["series"] if r["court"] == "EuGH"])
+
+    def test_time_selection_is_descriptive(self):
+        from discovery.build import test_families
+        rows = [dict(key=k, court="EuG", scope="all", selection=k,
+                     quarters=[[50,50,0]]*8 + [[50,50,50]]*8)
+                for k in ("general", "recent", "historic", "retained")]
+        results = test_families(rows, 16)
+        self.assertTrue(results.pop("general"))
+        self.assertTrue(all(not row for row in results.values()))

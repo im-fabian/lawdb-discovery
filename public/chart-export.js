@@ -18,7 +18,7 @@ const wrap=(value,max)=>{
 function figure(series,db,shownSignals=series.signals||[]){
  const data=series.quarters, start=data.findIndex(([n])=>n>0);
  if(start<0) throw new Error('Keine Quartalsdaten für den Export.');
- const title=wrap(series.label,52), meta=wrap([series.court,series.type,series.subject].filter(Boolean).join(' · '),94);
+ const title=wrap(series.label,52), meta=wrap([series.court,series.type,series.scope==='reasons'?'Erkannte Gründe':series.scope==='all'?(db.phraseCatalog?.fullText===false?'Alle Auszüge':'Volltext'):'',series.subject].filter(Boolean).join(' · '),94);
  const top=155+title.length*34+(meta.length-1)*18, bottom=top+300, height=bottom+151;
  const width=1000,left=82,right=964, step=(right-left)/(data.length-start), x=i=>left+step*(i-start+.5);
  const peak=Math.min(100,Math.max(1,Math.ceil(Math.max(...data.map(([,a,b])=>a?100*b/a:0))))),y=v=>bottom-300*v/peak;
@@ -55,7 +55,7 @@ function density(bytes){
  const result=new Uint8Array(bytes.length+21);result.set(bytes.slice(0,33));result.set(chunk,33);result.set(bytes.slice(33),54);return result;
 }
 async function download(series,db,signals,format){
- const {svg,width,height}=figure(series,db,signals),name='lawdb-'+series.court+'-'+series.label.replace(/[^\p{L}\d]+/gu,'-').slice(0,65);
+ const {svg,width,height}=figure(series,db,signals),name='lawdb-'+series.court+'-'+(series.scope?series.scope+'-':'')+series.label.replace(/[^\p{L}\d]+/gu,'-').slice(0,65);
  await exportSvg(svg,width,height,name,format);
 }
 async function exportSvg(svg,width,height,name,format,mmWidth=180){

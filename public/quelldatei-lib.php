@@ -8,10 +8,12 @@ declare(strict_types=1);
 
 const LAWDB_EXPORT_KEYS = [
     'corpus' => [
-        'label' => 'Segmentierte Urteile (Entscheidungsgründe & Tenor)',
+        'label' => 'Analysekorpus für Themen und Formulierungen',
         'filename' => 'corpus.parquet.gz',
         'download_name' => 'lawdb-discovery-corpus.parquet.gz',
-        'description' => 'Bereinigter Auszug aus dem monatlichen Hauptlauf mit Entscheidungsgründen, Tenor und Metadaten.',
+        'description' => 'Der monatliche Korpus enthält Metadaten und den Textauszug für die Themenanalyse (text). '
+            . 'Ab Version 2 enthält er auch den Volltext (full_text) und die für die Formulierungsanalyse verwendeten Entscheidungsgründe (reasons_text). '
+            . 'Je Gericht enthält genau eine Zeile in der Spalte phrase_catalog ein JSON-Objekt mit der Versionsnummer, den Katalogen für Entscheidungsgründe (reasons) und Volltexte (all) sowie den Auswahlgründen.',
     ],
     'full' => [
         'label' => 'Volltexte (komplette Urteilstexte)',

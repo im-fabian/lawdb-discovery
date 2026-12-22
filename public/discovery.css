@@ -29,6 +29,14 @@ h3{font-size:24px;margin:26px 0 12px}
 #intro p{max-width:76ch}
 .tag{text-transform:uppercase;letter-spacing:.09em;color:var(--teal);font-size:11px}
 #controls{display:grid;grid-template-columns:1fr 1.5fr 2fr auto;align-items:end;gap:14px;border-block:1px solid var(--rule);padding:16px 0}
+#phraseInfo{margin:0 0 .5rem}
+.stability{position:relative;width:fit-content;max-width:100%;margin-top:4px;color:var(--quiet);font-size:13px}
+.stabilityValue{white-space:nowrap;font-weight:650;color:var(--ink)}
+.stabilityInfo{display:inline-grid;place-items:center;min-height:24px;width:24px;padding:0;border-radius:50%;border-color:var(--teal);color:var(--teal);font:700 16px var(--serif);vertical-align:middle}
+.stability [role=tooltip]{position:absolute;z-index:5;bottom:100%;right:0;width:min(100%,24rem);background:var(--ink);color:white;padding:12px 15px;border-radius:6px;font:400 14px/1.5 system-ui;box-shadow:0 4px 15px #162d3626}
+@media(min-width:801px){
+  #controls:has(#scopeControl:not([hidden])){grid-template-columns:1fr 1.5fr 1.5fr 2fr auto}
+}
 #controls label{min-width:0}
 #signalControls{display:contents}
 @media(min-width:801px){
@@ -144,6 +152,6 @@ nav.wrap a{padding:8px 0}
 .export-actions{display:flex;gap:6px;flex-wrap:wrap}
 .export-actions button:disabled{opacity:.6;cursor:wait}
 #jahre .yInfoRow{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;margin:0 0 .5rem}
-#jahre .yInfoBtn{display:inline-flex;align-items:center;gap:.45rem;min-height:36px;padding:6px 12px;border:1px solid #006b60;border-radius:999px;background:#fff;color:#006b60;font-size:13px;font-weight:600;line-height:1.2}
-#jahre .yInfoBtn:hover,#jahre .yInfoBtn:focus-visible{background:#deeee7}
-#jahre .yInfoBtn svg{width:16px;height:16px;flex:none}
+:is(#jahre,#phraseInfo) .yInfoBtn{display:inline-flex;align-items:center;gap:.45rem;min-height:36px;padding:6px 12px;border:1px solid #006b60;border-radius:999px;background:#fff;color:#006b60;font-size:13px;font-weight:600;line-height:1.2}
+:is(#jahre,#phraseInfo) .yInfoBtn:hover,:is(#jahre,#phraseInfo) .yInfoBtn:focus-visible{background:#deeee7}
+:is(#jahre,#phraseInfo) .yInfoBtn svg{width:16px;height:16px;flex:none}

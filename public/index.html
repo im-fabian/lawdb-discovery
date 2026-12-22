@@ -5,16 +5,16 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="Themen, Formulierungen und statistische Strukturbrüche in deutschsprachigen Urteilen des EuGH und EuG erkunden.">
   <title>Discovery · LawDB</title>
-  <link rel="stylesheet" href="discovery.css?v=90fd895ffdf7">
+  <link rel="stylesheet" href="discovery.css?v=2db1da3d62b7">
   <link rel="stylesheet" href="passagen.css?v=5bb531dcaad3">
   <script defer src="passagen.js?v=b7403356e65a"></script>
-  <script defer src="jahre.js?v=d3096d6e6bf7"></script>
-  <script defer src="chart-export.js?v=7a64c77ca430"></script>
+  <script defer src="jahre.js?v=bf60d2409787"></script>
+  <script defer src="chart-export.js?v=f0a1f6249170"></script>
   <link rel="stylesheet" href="beteiligung.css?v=9ad36ce2191b">
   <script defer src="beteiligung.js?v=ea0e78b54bda"></script>
   <script defer src="personen.js?v=8a92e9eb406f"></script>
   <link rel="stylesheet" href="personen.css?v=804278f59afd">
-  <script defer src="discovery.js?v=d5aca7bc4ece"></script>
+  <script defer src="discovery.js?v=6de157643247"></script>
 </head>
 <body>
 <header>
@@ -29,8 +29,22 @@
   <div id="status" role="status">Daten werden geladen …</div>
   <section id="content" hidden>
     <div id="intro"></div>
+    <div id="phraseInfo" hidden>
+      <button type="button" class="yInfoBtn" id="phraseOpen" aria-haspopup="dialog" aria-controls="phraseModal">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 6.2h.01" stroke-linecap="round"/></svg>
+        Wie werden diese Daten ermittelt?
+      </button>
+      <dialog id="phraseModal" class="bModal" aria-labelledby="phraseTitle">
+        <div class="bModalHead">
+          <div><span class="tag">Methodik &amp; Datenquelle</span><h2 id="phraseTitle">Wie werden diese Daten ermittelt?</h2></div>
+          <button type="button" class="bModalClose" id="phraseClose" aria-label="Dialog schließen">Schließen ×</button>
+        </div>
+        <div class="bModalBody" id="phraseBody"></div>
+      </dialog>
+    </div>
     <div id="controls">
       <label>Gericht<select id="court"><option value="">Beide Gerichte</option><option>EuGH</option><option>EuG</option></select></label>
+      <label id="scopeControl" hidden>Textgrundlage<select id="scope"><option value="reasons">Erkannte Gründe</option><option value="all">Alle Auszüge</option></select></label>
       <label>Rechtsgebiet<select id="subject"></select></label>
       <label>Suche<input id="search" type="search" placeholder="Begriff oder Wortfolge …" maxlength="120"></label>
       <div id="signalControls" hidden>

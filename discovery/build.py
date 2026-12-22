@@ -20,6 +20,7 @@ import re
 
 import duckdb
 import pyarrow.parquet as pq
+from .phrases import candidates, occurrences
 from .signals import detect
 from .topics import keep_labels
 
@@ -32,48 +33,67 @@ def quarter(day):
     return day.year * 4 + (day.month - 1) // 3
 
 
-def texts(path):
-    for batch in pq.ParquetFile(path).iter_batches(batch_size=32, columns=["id", "text"]):
+def texts(path, column="text"):
+    for batch in pq.ParquetFile(path).iter_batches(batch_size=32, columns=["id", column]):
         for row in batch.to_pylist():
-            if row['text']:
-                yield row['id'], row['text']
+            if row[column]:
+                yield row["id"], row[column]
 
 
-def candidates(path, ids):
-    # Fixed, deterministic sample for vocabulary discovery only. Count on all texts.
-    sample = set(sorted(ids, key=lambda i: blake2s(str(i).encode()).digest())[:1200])
-    counts = Counter()
-    for i, text in sorted((i,t[:30000]) for i,t in texts(path) if i in sample):
-        seen = set()
-        for sentence in re.split(r'[.!?;:\n\d]+', text[:30000]):
-            tokens = [word.casefold() for word in WORD.findall(sentence)]
-            for n in (3, 4, 5, 6, 7, 8):
-                for j in range(len(tokens)-n+1):
-                    if (len(tokens[j]) >= 5 or tokens[j] in ("nach", "im", "in", "aus", "unter")) and len(tokens[j+n-1]) >= 5:
-                        seen.add(' '.join(tokens[j:j+n]))
-        counts.update(sorted(seen))
-        if len(counts)>900000:
-            counts = Counter(dict(counts.most_common(250000)))
-    chosen = []
-    for phrase, count in counts.most_common(5000):
-        if count < 3 or len(chosen) >= 160:
-            break
-        if not any(phrase in p or p in phrase for p in chosen):
-            chosen.append(phrase)
-    return set(chosen)
+def vocabulary(path, documents, asof, columns, previous):
+    """Keep catalogs independent across courts, scopes and method versions.
+
+    The downloadable snapshot embeds its exact catalog. A replay must not
+    silently import later additions from the publication directory.
+    """
+    source = pq.ParquetFile(path)
+    if "phrase_catalog" in source.schema.names:
+        catalog = dict(version=2, fullText=columns["all"] == "full_text")
+        for row in source.read(columns=["court", "phrase_catalog"]).to_pylist():
+            if row["phrase_catalog"]:
+                values = json.loads(row["phrase_catalog"])
+                if values.pop("version") != 2 or row["court"] in catalog:
+                    raise ValueError("Ungültiger Formulierungskatalog")
+                if values.pop("asof", asof.isoformat()) != asof.isoformat():
+                    raise ValueError("Stichtag weicht vom eingebetteten Formulierungskatalog ab")
+                catalog[row["court"]] = values
+        for court in COURTS:
+            if court not in catalog:
+                if any(d["court"] == court for d in documents.values()):
+                    raise ValueError(f"Fehlender Formulierungskatalog für {court}")
+                catalog[court] = dict(reasons={}, all={})
+        return catalog
+
+    catalog = dict(version=2, fullText=columns["all"] == "full_text")
+    if previous.get("version") != 2 or previous.get("fullText") != catalog["fullText"]:
+        previous = {}
+    for scope, column in columns.items():
+        eligible = {i: d for i, d in documents.items()
+                    if scope == "all" or d["section"] == "reasons"}
+        chosen = candidates(path, eligible, asof, column)
+        for court in COURTS:
+            # Retained phrases remain searchable but are excluded from tests
+            # until they qualify again via the general or curated ranking.
+            for phrase in previous.get(court, {}).get(scope, {}):
+                chosen[court].setdefault(phrase, "retained")
+            catalog.setdefault(court, {})[scope] = chosen[court]
+    return catalog
 
 
-def occurrences(text, prefixes):
-    for sentence in re.finditer(r'[^.!?;:\n\d]+', text):
-        # Match the original text first. Case-folding ß to ss changes character offsets.
-        words = list(WORD.finditer(sentence[0]))
-        tokens = [word[0].casefold() for word in words]
-        for j, token in enumerate(tokens):
-            for n, phrases in prefixes.get(token, {}).items():
-                if j+n <= len(words):
-                    phrase = ' '.join(tokens[j:j+n])
-                    if phrase in phrases:
-                        yield phrase, sentence.start()+words[j].start()
+def test_families(series, complete):
+    """Never let another court or a second text scope alter a phrase's q."""
+    families = defaultdict(list)
+    result = {}
+    for row in series:
+        key = row["key"]
+        result[key] = []
+        if row.get("selection") in {"recent", "historic", "retained"}:
+            continue
+        family = (row["court"], row.get("scope", "other"))
+        families[family].append(dict(key=key, quarters=row["quarters"][:complete]))
+    for entries in families.values():
+        result.update(detect(entries))
+    return result
 
 
 def topic_position(text, label):
@@ -84,7 +104,11 @@ def topic_position(text, label):
     return match.start() if match else 0
 
 
-def analyze(path, topics, asof):
+def analyze(path, topics, asof, previous=None):
+    # Pre-v2 snapshots support replay on the original extracts. Never label
+    # those extracts full texts. The monthly job always provides both columns.
+    rich = {"full_text", "reasons_text"} <= set(pq.ParquetFile(path).schema.names)
+    columns = dict(reasons="reasons_text", all="full_text") if rich else dict(reasons="text", all="text")
     with duckdb.connect(config={'memory_limit': '512MB', 'threads': 2}) as db:
         rows = db.execute("""SELECT id, court, date, ecli, case_number, subjects, url,
             section, coalesce(length(text), 0) > 0 FROM read_parquet(?) ORDER BY date,id""", [str(path)]).fetchall()
@@ -92,13 +116,12 @@ def analyze(path, topics, asof):
         raise ValueError("Leeres Korpus oder Datum nach Stichtag")
     first = int(rows[0][2][:4])*4
     labels = [f"{i//4} Q{i%4+1}" for i in range(first, quarter(asof)+1)]
-    length = len(labels)
     complete = quarter(asof + timedelta(days=1)) - first
     if complete < 1:
         raise ValueError("Kein vollständiges Quartal")
     documents = {}
     points = []
-    text_ids = []
+    reason_ids = set()
     coverage = defaultdict(lambda: [[0,0] for _ in labels])
     groups = defaultdict(set)
     classified = Counter()
@@ -117,8 +140,8 @@ def analyze(path, topics, asof):
         if xy:
             points.append([*xy, court, day, number or ecli, url, assigned[0] if assigned else 'Ohne Themenzuordnung', subjects])
         q = quarter(date.fromisoformat(day))-first
-        if available:
-            text_ids.append(i)
+        if available and section == "reasons":
+            reason_ids.add(i)
         documents[i] = dict(date=day, ecli=ecli, case_number=number, url=url,
                             court=court, section=section, q=q)
         if subjects:
@@ -128,28 +151,45 @@ def analyze(path, topics, asof):
             slot[0] += 1
             slot[1] += available
             groups[court,subject].add(i)
-    keywords = candidates(path, text_ids)
-    prefixes = defaultdict(lambda: defaultdict(set))
-    for phrase in keywords:
-        words = phrase.split()
-        prefixes[words[0]][len(words)].add(phrase)
-    hits = defaultdict(set)
-    for i, text in texts(path):
-        for phrase, _ in occurrences(text, prefixes):
-            hits[PHRASE, phrase].add(i)
+    catalog = vocabulary(path, documents, asof, columns, previous or {})
+    prefixes = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
+    hits = defaultdict(lambda: defaultdict(set))
+    for court in COURTS:
+        for scope in columns:
+            for phrase in catalog[court][scope]:
+                words = phrase.split()
+                prefixes[court, scope][words[0]][len(words)].add(phrase)
+
+    # Accumulate document sets, never mention counts. Use the actual number
+    # of usable texts in each scope (a filtered reasons section can be empty).
+    usable = defaultdict(set)
+    for scope, column in columns.items():
+        for i, text in texts(path, column):
+            if scope == "reasons" and i not in reason_ids:
+                continue
+            court = documents[i]["court"]
+            usable[scope].add(i)
+            for phrase, _ in occurrences(text, prefixes[court, scope]):
+                hits[court, scope][phrase].add(i)
+    for i, _ in texts(path):
         for label in keep_labels(topics["topics"].get(str(i)) or []):
-            hits[TOPIC, label].add(i)
+            hits[documents[i]["court"], TOPIC][label].add(i)
     series, members = [], {}
 
-    def add(court, subject, kind, label, ids):
+    def add(court, subject, kind, label, ids, scope=None, denominator=None):
         if not ids:
             return
-        key = blake2s(json.dumps([court,subject,kind,label]).encode(),digest_size=10).hexdigest()
+        identity = [court, subject, kind, label]
+        if scope:
+            identity.append(scope)
+        key = blake2s(json.dumps(identity).encode(),digest_size=10).hexdigest()
         counts = Counter(documents[i]['q'] for i in ids)
-        quarters = [[n, classified[court,j] if kind == SUBJECT else avail, counts[j]]
+        quarters = [[n, classified[court,j] if kind == SUBJECT else (denominator[j] if scope else avail), counts[j]]
                     for j,(n,avail) in enumerate(coverage[court,subject])]
         series.append(dict(key=key, court=court, subject=subject, type=kind,
                            label=label, quarters=quarters))
+        if scope:
+            series[-1].update(scope=scope, selection=catalog[court][scope][label])
         members[key] = sorted(ids, key=lambda i: (documents[i]['date'],i))
 
     for (court, subject), ids in sorted(groups.items()):
@@ -157,14 +197,16 @@ def analyze(path, topics, asof):
             add(court,'',SUBJECT,subject,ids)
         if subject and len(ids)<150:
             continue
-        for kind, limit in [(TOPIC, 8), (PHRASE, 12)]:
-            ranked = [(label, ids & values) for (t,label),values in hits.items() if t==kind]
-            ranked.sort(key=lambda pair: (-len(pair[1]),pair[0]))
+        for group, limit in [(TOPIC, 8), ("reasons", 12), ("all", 12)]:
+            ranked = [(label, ids & values) for label, values in hits[court, group].items()]
+            ranked.sort(key=lambda pair: (-len(pair[1]), pair[0]))
+            scope = None if group == TOPIC else group
+            denominator = Counter(documents[i]["q"] for i in ids & usable[group]) if scope else None
             for label, subset in ranked[:limit if subject else None]:
-                if len(subset)>=5:
-                    add(court,subject,kind,label,subset)
-    signals = detect([dict(key=s['key'], quarters=s['quarters'][:complete]) for s in series])
-    requests = defaultdict(list)
+                if len(subset) >= 5:
+                    add(court, subject, PHRASE if scope else TOPIC, label, subset, scope, denominator)
+    signals = test_families(series, complete)
+    requests = defaultdict(lambda: defaultdict(list))
     for s in series:
         ids = members[s['key']]
         s['signals'] = signals[s['key']]
@@ -174,25 +216,27 @@ def analyze(path, topics, asof):
                 example = {k:v for k,v in documents[i].items() if k not in ('court','q')}
                 example['snippet'] = ''
                 target['examples'].append(example)
-                requests[i].append((example,s['type'],s['label']))
+                requests[s.get('scope')][i].append((example,s['type'],s['label']))
         examples(s,ids[:2]+ids[-3:])
         for signal in s['signals']:
             before = [i for i in ids if signal['start']<=documents[i]['q']<signal['index']]
             after = [i for i in ids if signal['index']<=documents[i]['q']<signal['end']]
             examples(signal,before[-3:]+after[:3])
-    for i,text in texts(path):
-        if i not in requests:
-            continue
-        positions = {}
-        for phrase, pos in occurrences(text,prefixes):
-            positions.setdefault(phrase,pos)
-        for example, kind, label in requests[i]:
-            pos = positions.get(label,0)
-            if kind==TOPIC:
-                pos = topic_position(text, label)
-            start = max(0,pos-110)
-            example['snippet'] = ('…' if start else '') + ' '.join(text[start:start+300].split()) + ('…' if start+300<len(text) else '')
-    return dict(asof=asof.isoformat(), start=first//4, quarters=labels, series=series, annual=annual,
+    # Evidence must come from the same column as the hit, especially when
+    # a party quotes the same wording before the court's assessment.
+    for scope, needed in requests.items():
+        for i, text in texts(path, columns.get(scope, "text")):
+            if i not in needed:
+                continue
+            positions = {}
+            if scope:
+                for phrase, pos in occurrences(text, prefixes[documents[i]["court"], scope]):
+                    positions.setdefault(phrase, pos)
+            for example, kind, label in needed[i]:
+                pos = positions[label] if scope else (topic_position(text, label) if kind == TOPIC else 0)
+                start = max(0, pos-110)
+                example["snippet"] = ("…" if start else "") + " ".join(text[start:start+300].split()) + ("…" if start+300<len(text) else "")
+    return dict(phraseCatalog=catalog, asof=asof.isoformat(), start=first//4, quarters=labels, series=series, annual=annual,
                 model=topics['model'], map=points, coverage={c:coverage[c,''] for c in COURTS},
                 sections=dict(Counter(d['section'] for d in documents.values())))
 
@@ -224,9 +268,20 @@ if __name__=='__main__':
     parser.add_argument('topics',type=Path)
     parser.add_argument('destination',type=Path)
     parser.add_argument('asof',type=date.fromisoformat)
+    parser.add_argument("--download", type=Path, help="Korpus mit reproduzierbarem Katalog")
     args = parser.parse_args()
-    result = analyze(args.source,json.loads(args.topics.read_text()),args.asof)
+    latest = args.destination / "latest.json"
+    previous = {}
+    if latest.exists():
+        last = json.loads(latest.read_text())
+        if last["asof"] <= args.asof.isoformat():
+            previous = last.get("phraseCatalog", {})
+        del last
+    result = analyze(args.source,json.loads(args.topics.read_text()),args.asof,previous)
     if not result['series'] or any(not sum(q[1] for q in values) for values in result['coverage'].values()):
         raise ValueError('Unvollständiger Datenbestand')
+    if args.download:
+        from .phrase_source import with_catalog
+        with_catalog(args.source, args.download, result["phraseCatalog"], asof=args.asof)
     publish(result,args.destination)
     print(len(result['series']), 'Zeitreihen',sum(len(s['signals']) for s in result['series']), 'Signale')

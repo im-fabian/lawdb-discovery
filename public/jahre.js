@@ -37,6 +37,7 @@ function buildYearsMethodModalHtml(db){
         '<li><strong>Rechtsgebiet:</strong> Alle dem Urteil zugeordneten CURIA-Rechtsgebiete werden dedupliziert (<code>dict.fromkeys(values)</code>), sodass jedes Urteil je Rechtsgebiet einmal zählt — ebenfalls <strong>auch ohne deutschen Volltext</strong>.</li>'+
         '<li><strong>Thema:</strong> Basiert ausschließlich auf auswertbaren deutschen Urteilstexten. Die Themenzuordnungen werden aus dem aktuellen Themenmodell (<code>discovery/topics.py</code>) übernommen und mit <code>keep_labels()</code> nachgefiltert.</li>'+
       '</ul>'+
+      '<p>Die Textauswahl im Bereich „Sprache“ gilt nur für Formulierungen. Sie ändert weder die Jahreszahlen noch die Bezugsgröße der Themenanteile im Jahresvergleich.</p>'+
       '<h3>3. Messwerte, Liniendiagramm &amp; Darstellung (<code>public/jahre.js</code>)</h3>'+
       '<ul>'+
         '<li><strong>Anzahl vs. Anteil in %:</strong> Im Modus „Linien vergleichen“ teilt die Prozentansicht <strong>Rechtsgebiete</strong> durch alle Urteile (<code>Gesamt</code>) der gewählten Gerichte im jeweiligen Jahr und <strong>Themen</strong> durch die Zahl der auswertbaren deutschen Texte (Summe der vier Quartalseinträge in <code>db.coverage</code>). Ist die Bezugsgröße 0, bleibt der Wert leer (<code>–</code>).</li>'+

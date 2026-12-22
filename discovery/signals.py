@@ -39,29 +39,109 @@ class _Binomial(BaseCost):
         return self.costs[start][end]
 
 
-def _stability(data, split):
-    """Fraction of 100 parametric refits retaining a valid break within ±2 quarters."""
+def _refit(n, simulated):
+    """Batch PELT with the same penalty, minimum length and pruning as ruptures.
+
+    Store the last boundary of each optimal prefix instead of copying entire
+    partitions. Rows of the result are time indices, columns are simulations.
+    """
+    length, samples = len(n), len(simulated)
+    sizes = np.r_[0, np.cumsum(n)]
+    hits = np.vstack((np.zeros(samples, dtype=int), simulated.T.cumsum(axis=0)))
+    penalty = math.log(sizes[-1])
+    costs = np.full(hits.shape, np.inf)
+    costs[0] = 0
+    previous = np.zeros_like(hits)
+    # Most interval counts recur often. Bound lookup memory for large corpora.
+    if sizes[-1] <= 1_000_000:
+        values = np.arange(sizes[-1] + 1)
+        lookup = xlogy(values, values)
+    else:
+        lookup = None
+    for end in range(4, length + 1):
+        # A start pruned in every simulation can be removed altogether.
+        starts = np.flatnonzero(np.isfinite(costs[:end - 3]).any(axis=1))
+        count = sizes[end] - sizes[starts, None]
+        success = hits[end] - hits[starts]
+        if lookup is None:
+            loss = _loss(count, success)
+        else:
+            loss = lookup[count] - lookup[success] - lookup[count - success]
+        options = costs[starts] + (loss + penalty)
+        winner = options.argmin(axis=0)
+        previous[end] = starts[winner]
+        costs[end] = options[winner, np.arange(samples)]
+        # Future candidates may no longer use a pruned prefix. Its backpointer
+        # remains intact for partitions already ending at a later boundary.
+        costs[starts] = np.where(options <= costs[end] + penalty, costs[starts], np.inf)
+    return previous
+
+
+def _block_stability(data, ends):
+    """Refit the whole coverage block 500 times, once for all observed breaks.
+
+    Conditional on the fitted segment rates and observed quarterly exposures,
+    estimate recurrence of a supported PELT boundary, not renewed significance.
+    """
     n, h = data.T
-    p = np.empty(len(n))
-    for part in (slice(None, split), slice(split, None)):
-        p[part] = h[part].sum() / n[part].sum()
+    p = np.zeros(len(n))
+    for left, right in zip(ends, ends[1:]):
+        size = n[left:right].sum()
+        if size:
+            p[left:right] = h[left:right].sum() / size
     rng = np.random.default_rng(202612)
-    simulated = rng.binomial(n, p, (100, len(n))).cumsum(axis=1)
-    eligible = slice(3, len(n) - 4)
-    left = simulated[:, eligible]
-    right = simulated[:, -1:] - left
-    nl = n.cumsum()[eligible]
-    total = n.sum()
-    losses = _loss(nl, left) + _loss(total - nl, right)
-    best = losses.argmin(axis=1)
-    # Without the no-change model, every eight-quarter series would score 100%.
-    gain = _loss(total, simulated[:, -1]) - losses.min(axis=1)
-    active = (n > 0).cumsum()
-    observed = active[eligible][best]
-    supported = ((gain > math.log(total))
-                 & (nl[best] >= 30) & (total - nl[best] >= 30)
-                 & (observed >= 4) & (active[-1] - observed >= 4))
-    return float(np.mean(supported & (np.abs(best + 4 - split) <= 2)))
+    simulated = rng.binomial(n, p, (500, len(n)))
+    previous = _refit(n, simulated)
+    sizes = np.r_[0, n.cumsum()]
+    active = np.r_[0, (n > 0).cumsum()]
+
+    def supported(a, b):
+        return (sizes[b] - sizes[a] >= 30) & (active[b] - active[a] >= 4)
+
+    # Backtrack each simulation. A no-break fit contributes zero, and multiple
+    # nearby estimates in a single fit count at most once per observed split.
+    samples = np.arange(len(simulated))
+    right = np.full(len(samples), len(n))
+    retained = {split: np.zeros(len(samples), dtype=bool) for split in ends[1:-1]}
+    while np.any(right):
+        split = previous[right, samples]
+        left = previous[split, samples]
+        valid = supported(left, split) & supported(split, right)
+        for target, matches in retained.items():
+            matches |= valid & (np.abs(split - target) <= 2)
+        right = split
+    return {target: float(matches.mean()) for target, matches in retained.items()}
+
+
+def _trials(length, single):
+    """Count local Fisher comparisons, not complete segmentations.
+
+    For one break the two outer bounds are fixed. For multiple breaks
+    (left, split - 3, right - 6) is an increasing triple from 0..length-6
+    because each adjacent segment spans >=4 quarters. This includes every
+    possible local test, regardless of the number of other breaks.
+    """
+    return length - 7 if single else math.comb(length - 5, 3)
+
+
+def _difference_interval(x, n, y, m):
+    """Newcombe 95% interval, after minus before, in percentage points.
+
+    Descriptive for fixed intervals, without selection or multiplicity adjustment.
+    """
+    def wilson(p, size):
+        z = 1.959963984540054
+        center = p + z*z / (2*size)
+        half = z * math.sqrt((p*(1-p) + z*z / (4*size)) / size)
+        scale = 1 + z*z / size
+        return (center - half) / scale, (center + half) / scale
+
+    before, after = x / n, y / m
+    a, b = wilson(before, n)
+    c, d = wilson(after, m)
+    delta = after - before
+    return [100 * (delta - math.hypot(after - c, b - before)),
+            100 * (delta + math.hypot(d - after, before - a))]
 
 
 def _compare(block, split, offset, kind, multiplicity):
@@ -81,11 +161,8 @@ def _compare(block, split, offset, kind, multiplicity):
         loss = _loss(sizes, hits) + _loss(n + m - sizes, x + y - hits)
         if loss[split - 1] - loss.min() > math.log(n + m):
             return None
-    stability = _stability(block, split) if kind == "break" else 0.0
-    if kind == "break" and stability < 0.8:
-        return None
     return dict(start=int(offset), end=int(offset+len(block)), index=int(offset + split), before=[x, n], after=[y, m],
-                kind=kind, stability=stability, q=p)
+                kind=kind, stability=0.0, q=p, ci=_difference_interval(x, n, y, m))
 
 
 def _candidates(quarters):
@@ -122,22 +199,26 @@ def _candidates(quarters):
             continue  # Even fitting each quarter separately cannot improve BIC.
         ends = [0] + Pelt(custom_cost=_Binomial(), min_size=4, jump=1).fit_predict(
             block, pen=penalty)
+        # Allocate half the per-run error budget to each search (one break
+        # vs multiple), since the model choice itself is data-dependent.
+        trials = _trials(len(block), single=len(ends) == 3)
+        stability = None
         for left, split, right in zip(ends, ends[1:], ends[2:]):
-            # Bonferroni over possible cut points, including the data-dependent
-            # outer boundaries of adjacent segments in multi-break models.
-            length = len(block)
-            trials = (length - 7 if len(ends) == 3 else math.comb(length - 5, 3))
             item = _compare(block[left:right], split - left, start + left,
                             "break", 2 * len(runs) * trials)
             if item:
-                candidates.append(item)
+                if stability is None:
+                    stability = _block_stability(block, ends)
+                item["stability"] = stability[split]
+                if item["stability"] >= .8:
+                    candidates.append(item)
     return candidates
 
 
 def detect(series):
     """Return signals per unique key. 'index' is the first quarter after the split.
 
-    BH separately for early and historical tests, counting screened-out series
+    BH (q) and BY (by_q) separately for early and historical tests, counting screened-out series
     as p=1. Each series contributes only its minimum p to establish the ranks.
     Early signals have no bootstrap, indicated by stability=0.
     """
@@ -153,6 +234,9 @@ def detect(series):
         minima = np.sort([min((x["q"] for x in group), default=1.) for group in groups])
         ranks = np.arange(1, len(minima) + 1)
         adjusted = np.minimum.accumulate((minima * len(minima) / ranks)[::-1])[::-1]
+        # BY sensitivity analysis uses the same series ranks and multiplies
+        # by the harmonic sum. Only BH determines which signals are shown.
+        harmonic = (1. / ranks).sum()
         for group in groups:
             for item in group:
                 p = item["q"]
@@ -161,6 +245,7 @@ def detect(series):
                 if i < len(minima):
                     q = min(q, adjusted[i])
                 item["q"] = float(min(q, 1.))
+                item["by_q"] = float(min(q * harmonic, 1.))
     for key, row in found.items():
         stable = [x for x in row if x["kind"] == "break" and x["q"] <= .05]
         early = [x for x in row if x["kind"] == "early" and x["q"] <= .10

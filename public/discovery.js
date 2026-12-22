@@ -31,14 +31,15 @@ const pages = {
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
   passagen:['Textstellen','Themen in einzelnen Textstellen','Erkunde die Argumentation innerhalb der Urteile. Hier erhält jede analysierte Textstelle eine eigene Zuordnung. Der Bereich „Themen“ zeigt die Einordnung ganzer Urteile.'],
   brueche:['Strukturbrüche','Wendepunkte im Zeitverlauf','Vergleiche Zeiträume vor und nach einem statistischen Bruch. Auch Änderungen des Fallmixes oder der Übersetzungspraxis können eine Verschiebung erklären.'],
-  sprache:['Sprache','Wie formulieren die Gerichte?','Verfolge, in wie vielen Urteilen eine Wortfolge vorkommt. Mehrfache Nennungen im selben Urteil zählen einmal.'],
+  sprache:['Sprache','Welche Formulierungen finden sich in den Urteilen?','Verfolge, in wie vielen Urteilen eine Wortfolge vorkommt. Mehrfache Nennungen im selben Urteil zählen einmal.'],
   jahre:['Jahresvergleich','Entwicklung nach Jahren','Vergleiche die Zahl der Urteile von EuGH und EuG insgesamt, nach Rechtsgebiet oder nach automatisch erkanntem Thema.'],
-  korpus:['Korpus & Methodik','Welche Urteile fließen ein?','Die Auswertung umfasst deutschsprachige Urteile von EuGH und EuG. Die Abdeckung zeigt, für wie viele Urteile ein auswertbarer Text vorliegt.']
+  korpus:['Korpus & Methodik','Welche Urteile fließen ein?','Die Auswertung umfasst deutschsprachige Urteile von EuGH und EuG. Die Tabellen zeigen, für wie viele Urteile ein auswertbarer Themenauszug vorliegt.']
 };
 let db, state, rows=[], selected;
 const path = options => {
   const p=new URLSearchParams();
   const params={...state,...options};
+  if(params.page!=='sprache')delete params.scope;
   if(params.page!=='personen')for(const key of Persons.keys)delete params[key];
   if(params.page!=='beteiligung')for(const key of participationKeys)delete params[key];
   if(params.page!=='passagen'){
@@ -69,6 +70,80 @@ const last = r => signals(r)[0];
 function table(headers,body) {
   return '<div class="scroll"><table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+body.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
 }
+// Die Beschreibungen im Dialog und in „Korpus & Methodik“ stammen aus derselben
+// Quelle. Während eines Deployments kann noch der alte Monatsstand geladen sein.
+const allLabel=()=>db.phraseCatalog?.fullText===false?'Alle Auszüge':'Volltext';
+const scopeLabel=r=>r.scope==='reasons'?'Erkannte Gründe':r.scope==='all'?allLabel():'';
+const selectionLabels={
+  general:'Häufig im Gesamtzeitraum', curated:'Redaktionelle Auswahl',
+  recent:'Häufig in jüngeren Jahren', historic:'Häufig in früheren Jahren',
+  retained:'Aus früherem Katalog übernommen'
+};
+function phraseMethod(){
+  if(!db.phraseCatalog)return '<h3>Auswahl der Formulierungen</h3><p>Dieser ältere Datenstand verwendet einen gemeinsamen Katalog für beide Gerichte. Aus bis zu 1.200 Urteilen wurden anhand der ersten 30.000 Zeichen bis zu 160 Wortfolgen ausgewählt. Die Zählung umfasst alle verfügbaren Auszüge des jeweiligen Gerichts, auch Sachverhalt und Parteivorbringen.</p>';
+  const year=Number(db.asof.slice(0,4));
+  const full=db.phraseCatalog.fullText!==false;
+  return '<h3>Welche Texte werden verglichen?</h3>'+
+    '<p>Grundlage sind die deutschsprachigen Urteile in LawDB bis zum '+esc(db.asof)+'. Für EuGH und EuG entstehen eigene Kataloge und Zeitreihen. Auch die beiden Textgrundlagen werden getrennt ausgewertet. Eine fehlende Wortfolge im Katalog bedeutet daher nicht, dass sie im Urteilskorpus fehlt.</p>'+
+    '<p><strong>Erkannte Gründe</strong> umfasst nur Urteile, bei denen eine Überschrift den Beginn der Entscheidungsgründe kennzeichnet. '+(full?'Zusätzlich entfernen wir erkennbare Abschnitte zu Parteivorbringen, Sachverhalt, Rechtsrahmen, Kosten und Tenor. ':'')+'Auch dort können Zitate und Parteivorbringen stehen. '+
+    (full?'<strong>Volltext</strong> umfasst den gesamten verfügbaren deutschen Urteilstext einschließlich Rubrum, Kosten und Tenor.':'<strong>Alle Auszüge</strong> umfasst auch teilweise oder nicht gegliederte Auszüge und Tenortexte. Für diesen Datenstand fehlt die separate Volltextspalte.')+'</p>'+
+    (full?'<p>Im Korpusexport stehen die Entscheidungsgründe in <code>reasons_text</code>, der Volltext in <code>full_text</code> und der Themenauszug in <code>text</code>. Der Eintrag <code>phrase_catalog</code> dokumentiert die Wortauswahl.</p>':'')+
+    '<h3>Wie gelangen Formulierungen in den Katalog?</h3>'+
+    '<p>Für die Auswahl zählen alle verfügbaren Texte der gewählten Gruppe in voller Länge. Wir erfassen Folgen von drei bis acht Wörtern. Führende Randnummern entfallen. Das Zeichen <strong>#</strong> steht für eine Zahl, etwa in „art # abs #“. Bei Abkürzungen wie Art., Abs. und Rn. bleibt der Zusammenhang erhalten. Wir filtern bestimmte unvollständige Endungen und reine Funktionswort- oder Zitierfolgen aus. Groß- und Kleinschreibung sowie ß, ẞ und ss zählen gleich. Belege behalten die Schreibweise der Quelle.</p>'+
+    '<p>Zum Katalog gehören bis zu acht redaktionell ausgewählte Wendungen und bis zu 150 häufige Formulierungen des gesamten Zeitraums. Hinzu kommen jeweils bis zu 50 aus den Jahren ab '+(year-4)+' und aus den Jahren davor. Voraussetzung sind mindestens fünf Urteile im jeweiligen Zeitraum. Bei gleicher Trefferzahl kommt die längere Folge zuerst, danach entscheidet die alphabetische Reihenfolge. Enthält eine Folge die andere vollständig, genügt bei mindestens 90 % gemeinsamen Trefferurteilen eine der beiden.</p>'+
+    '<p>Der Katalog (Version '+esc(db.phraseCatalog.version)+') behält frühere Einträge. Ausschließlich aus früheren Katalogen oder einzelnen Zeitfenstern ausgewählte Reihen zeigen wir ohne Signaltest, da bereits die Auswahl von der zeitlichen Verteilung abhängen kann.</p>'+
+    '<h3>Was bedeutet der Anteil?</h3>'+
+    '<p>Je Quartal teilen wir die Zahl der Urteile mit mindestens einem Treffer durch alle auswertbaren Urteile für das gewählte Gericht, die Textgrundlage und gegebenenfalls das Rechtsgebiet. Die Abdeckung bezieht sich auf alle Urteile derselben Gruppe einschließlich fehlender Texte. Eine Reihe erfordert mindestens fünf Trefferurteile. Für Rechtsgebiete ab 150 Urteilen erscheinen bis zu zwölf Formulierungen.</p>';
+}
+// Older reports used 100 local refits. Use the same version distinction
+// for the inline explanation and the methodology, including archived links.
+function stabilityHint(signal, index){
+  const rate=pct(signal.stability,1);
+  const runs=db.phraseCatalog?500:100;
+  const id='stability-tip-'+index;
+  const text='In '+rate+' von '+runs+' statistischen Simulationen wurde der Strukturbruch erneut zum angegebenen Zeitpunkt oder bis zu zwei Quartale davor oder danach erkannt. Je höher dieser Wert ist, desto robuster ist die zeitliche Einordnung unter den Modellannahmen.';
+  return '<div class="stability">Zeitliche Stabilität des Strukturbruchs '+
+    '<span class="stabilityValue">'+rate+' <button type="button" class="stabilityInfo" aria-label="Zeitliche Stabilität erläutern" aria-describedby="'+id+'">i</button></span>'+
+    '<span role="tooltip" id="'+id+'" hidden>'+text+'</span></div>';
+}
+
+// Hover, keyboard focus and touch all reveal the same contextual help.
+// Bind after each detail render because selecting a series replaces the DOM.
+function bindStabilityHints(){
+  for(const button of $('detail').querySelectorAll('.stabilityInfo')){
+    const tip=$(button.getAttribute('aria-describedby'));
+    const group=button.closest('.stability');
+    const hide=()=>{tip.hidden=true};
+    const show=()=>{tip.hidden=false};
+    button.onmouseenter=show;
+    button.onfocus=show;
+    button.onclick=show;
+    button.onblur=hide;
+    group.onmouseleave=()=>{if(!button.matches(':focus-visible'))hide()};
+    button.onkeydown=e=>{if(e.key==='Escape')hide()};
+  }
+}
+
+function signalMethod(){
+  return '<h3>Wie entstehen die Hinweise?</h3>'+
+    '<p>Nur abgeschlossene Quartale gehen in die Signalprüfung ein. Unter 80 % Abdeckung unterbrechen wir die Reihe. PELT sucht mit der binomialen Log-Likelihood nach Brüchen. Auf jeder Seite müssen mindestens vier Quartale mit Daten und 30 Beobachtungen vorliegen.</p>'+
+    '<p>Der exakte Fisher-Test vergleicht benachbarte Segmente. Bonferroni berücksichtigt die möglichen Trennpunkte und bei mehreren Brüchen auch die beiden variablen Außengrenzen. Für einen Strukturbruch verlangen wir q ≤ 0,05 und eine zeitliche Stabilität von mindestens 80 %.</p>'+
+    '<p><strong>Zeitliche Stabilität des Strukturbruchs</strong></p><p>In 500 parametrischen Bootstrap-Läufen simulieren wir für den gesamten zusammenhängenden Block neue Trefferzahlen aus den geschätzten Segmentanteilen bei festen Quartalsumfängen. PELT bestimmt die Grenzen jedes Mal neu. Wir zählen, wie oft sich der Bruch zum angegebenen Zeitpunkt oder bis zu zwei Quartale davor oder danach wiederfindet. Für beide angrenzenden Abschnitte gelten wieder die Mindestzahlen für Quartale und Beobachtungen. Bei 470 von 500 Läufen ergibt sich eine zeitliche Stabilität von 94 %. Der Wert beschreibt, wie robust die zeitliche Einordnung unter den Modellannahmen ist. Er sagt nichts darüber aus, wie wahrscheinlich ein Wandel der Rechtsprechung ist. Signifikanztests werden dabei nicht wiederholt.</p>'+
+    '<p>Frühe Signale vergleichen die letzten vier mit den zwölf vorherigen abgeschlossenen Quartalen bei q ≤ 0,10 ohne Bootstrap. Bei einem bereits erkannten jüngeren Strukturbruch kann das frühe Signal entfallen. Die Korrektur nach Benjamini und Hochberg (BH) verwendet pro Reihe den kleinsten p-Wert und erfolgt je Gericht getrennt für beide Signalarten. Formulierungen bilden je Textgrundlage eigene Testgruppen. Das zusätzliche q nach Benjamini und Yekutieli (BY) zeigt, wie sich eine strengere Korrektur bei abhängigen Reihen auswirkt.</p>'+
+    '<p>Die absolute Änderung in Prozentpunkten (Pp.) ist der spätere Anteil abzüglich des früheren. Die relative Änderung bezieht sich auf den früheren Anteil und entfällt, wenn er null war. Das 95-%-Konfidenzintervall nach Newcombe mit Wilson-Grenzen beschreibt die Differenz bei festen Zeiträumen. Es berücksichtigt die nachträgliche Auswahl der Zeiträume nicht. Alle Hinweise sind explorativ.</p>';
+}
+$('phraseOpen').onclick=()=>{
+  $('phraseBody').innerHTML=phraseMethod()+signalDescription();
+  $('phraseModal').showModal();
+  $('phraseBody').scrollTop=0;
+};
+$('phraseClose').onclick=()=>$('phraseModal').close();
+$('phraseModal').onclick=e=>{if(e.target===$('phraseModal'))e.target.close()};
+
+function signalDescription(){
+  if(db.phraseCatalog)return signalMethod();
+  return '<h3>Wie entstehen die Hinweise?</h3><p>PELT sucht anhand der binomialen Log-Likelihood nach Veränderungen. Wir verlangen mindestens vier Quartale und 30 Beobachtungen je Seite. Bei weniger als 80 % Abdeckung unterbrechen wir die betrachtete Zeitreihe. Der exakte Fisher-Test wird für die Bruchpunktsuche nach Bonferroni und über die Reihen nach Benjamini und Hochberg korrigiert. Wir zeigen Strukturbrüche bis q = 0,05, deren Zeitpunkt in mindestens 80 von 100 parametrischen Bootstrap-Wiederholungen um höchstens zwei Quartale abweicht. Die zeitliche Stabilität des Strukturbruchs gibt den Anteil dieser Wiederholungen an. Sie beschreibt, wie robust die zeitliche Einordnung unter den Modellannahmen ist. Frühe Signale vergleichen die letzten vier mit den vorherigen zwölf abgeschlossenen Quartalen bei q ≤ 0,10, ohne Stabilitätstest. Pp. steht für Prozentpunkte.</p>';
+}
 function method() {
   const years={};
   const summary=[];
@@ -89,13 +164,13 @@ function method() {
     })]))+
     (db.sections?'<h3>Textgrundlage</h3><p>Bei '+num(db.sections.reasons||0)+' Urteilen kennzeichnet eine Überschrift den Beginn der Gründe. Bei '+num(db.sections.partial||0)+' weiteren Texten beginnt der Auszug beispielsweise mit den Vorlagefragen. Bei '+num(db.sections.unsegmented||0)+' Urteilen war der Beginn nicht zuverlässig erkennbar. Diese Texte können auch Sachverhalt und Parteivorbringen enthalten. Bei '+num(db.sections.operative||0)+' Urteilen ist der Tenor vorhanden, die Gründe sind nicht eindeutig erkennbar. Auch diese Urteile fließen in die Textanalyse ein.</p><p>Für '+num(db.sections.missing||0)+' Urteile fehlt der deutsche Text. Bei '+num(db.sections.reference||0)+' weiteren Einträgen liegt nur ein Verweis ohne Urteilstext vor. Es gilt keine Mindestlänge für einen Urteilstext.</p><p>Suche und Auswertung behandeln „ß“, „ẞ“ und „ss“ gleich. Die Belege zeigen die Originalschreibweise.</p>':'')+
     '<h3>Wie lese ich die Zeitreihen?</h3><p>Bei Themen und Formulierungen teilen wir die Zahl der Urteile mit einem Treffer durch die Zahl der auswertbaren Texte in der Gruppe. Bei CURIA-Rechtsgebieten ist die Bezugsgröße die Zahl der Urteile mit mindestens einer Rechtsgebietsangabe. Das letzte Quartal kann unvollständig sein. Nur abgeschlossene Quartale gehen in die Signalprüfung ein. Zeiträume ohne auswertbare Texte bleiben leer. Die Reihen für beide Gerichte sind getrennt. Bei einem Rechtsgebietsfilter wird die Auswahl auf die dafür berechneten Reihen beschränkt.</p>'+
-    '<h3>Wie entstehen die Hinweise?</h3><p>PELT sucht anhand der binomialen Log-Likelihood nach Veränderungen. Wir verlangen mindestens vier Quartale und 30 Beobachtungen je Seite. Bei weniger als 80 % Abdeckung unterbrechen wir die betrachtete Zeitreihe. Der exakte Fisher-Test wird für die Bruchpunktsuche nach Bonferroni und über die Reihen nach Benjamini und Hochberg korrigiert. Wir zeigen Strukturbrüche bis q = 0,05, deren Zeitpunkt in mindestens 80 von 100 parametrischen Bootstrap-Wiederholungen um höchstens zwei Quartale abweicht. Frühe Signale vergleichen die letzten vier mit den vorherigen zwölf abgeschlossenen Quartalen bei q ≤ 0,10, ohne Stabilitätstest. Pp. steht für Prozentpunkte.</p>'+
+    phraseMethod()+signalDescription()+
     (db.model?'<h3>Themenmodell</h3><p>'+esc(db.model)+'</p>':'')+
     '<h3>Grenzen der Interpretation</h3><p>Fehlende Texte, nachträgliche Ergänzungen und veränderte Fallzahlen beeinflussen die Zeitreihen. Die Ausschnitte dienen der Orientierung. Prüfe die Argumentation im vollständigen Urteil auf LawDB. Der Zeitpunkt eines Signals gibt den Zeitraum der Veränderung an.</p>';
 }
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
-  const keys=[...Persons.keys,...participationKeys,...passageKeys,'page','key','q','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
+  const keys=[...Persons.keys,...participationKeys,...passageKeys,'page','key','q','scope','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
   const [title,heading,description]=pages[state.page];
@@ -117,6 +192,9 @@ function render() {
   const stamp=(passages||participation||persons)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
   $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
+  const language=state.page==='sprache';
+  $('phraseInfo').hidden=!language;
+  if(!language&&$('phraseModal').open)$('phraseModal').close();
   $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation||persons;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;
@@ -134,10 +212,21 @@ function render() {
     $('from').innerHTML='<option value="">Alle Jahre</option>'+years.map(y=>'<option>'+esc(y)+'</option>').join('');
     for(const id of ['kind','direction','from']) $(id).value=state[id]||'';
   }
+  // Eine alte Direktverknüpfung kann nur den Reihenschlüssel enthalten.
+  // Explizite Filter haben Vorrang, auch wenn der Schlüssel veraltet ist.
+  $('scopeControl').hidden=!language||!db.phraseCatalog;
+  $('court').options[0].hidden=$('court').options[0].disabled=language;
+  if(language){
+    const linked=state.key&&db.series.find(r=>r.type==='Formulierung'&&r.key===state.key);
+    if(!['EuGH','EuG'].includes(state.court))state.court=linked?.court||'EuGH';
+    if(!['reasons','all'].includes(state.scope))state.scope=linked?.scope||'reasons';
+    $('scope').options[1].textContent=allLabel();
+    $('scope').value=state.scope;
+  }
   $('court').value=state.court||'';
   if($('search').value!==(state.q||'')) $('search').value=state.q||'';
   const pool=db.series.filter(r=>(!state.court||r.court===state.court) && (
-    state.page==='themen'?r.type!=='Formulierung':state.page==='sprache'?r.type==='Formulierung':
+    state.page==='themen'?r.type!=='Formulierung':language?r.type==='Formulierung'&&(!db.phraseCatalog||r.scope===state.scope):
     r.signals.some(s=>state.page==='bericht'||s.kind==='break')));
   const subjects=[...new Set(pool.map(r=>r.subject).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'de'));
   $('subject').innerHTML='<option value="">Gesamtkorpus</option>'+subjects.map(s=>'<option>'+esc(s)+'</option>').join('');
@@ -150,7 +239,7 @@ function render() {
   $('count').textContent=num(rows.length)+(rows.length===1?' Zeitreihe · ':' Zeitreihen · ')+(changes?'Nach Zeitpunkt':'Nach Trefferzahl');
   $('list').innerHTML=rows.map((r,i)=>{
     const s=last(r);
-    return '<button class="item" data-i="'+i+'" aria-pressed="'+(r===selected)+'"><span class="tag">'+esc(r.court)+' · '+esc(r.type)+'</span><strong>'+esc(r.label)+'</strong><small>'+(s?esc(db.quarters[s.index])+' · '+(s.kind==='break'?'Bruch':'Frühes Signal')+' · <span class="delta">'+diff(s)+'</span>':num(r.stats[2])+' Urteile')+'</small></button>';
+    return '<button class="item" data-i="'+i+'" aria-pressed="'+(r===selected)+'"><span class="tag">'+esc([r.court,r.type,scopeLabel(r)].filter(Boolean).join(' · '))+'</span><strong>'+esc(r.label)+'</strong><small>'+(s?esc(db.quarters[s.index])+' · '+(s.kind==='break'?'Bruch':'Frühes Signal')+' · <span class="delta">'+diff(s)+'</span>':num(r.stats[2])+' Urteile')+'</small></button>';
   }).join('');
   $('list').scrollTop=0;
   const active=$('list').querySelector('[aria-pressed=true]');
@@ -261,16 +350,25 @@ function detail() {
   }
   const [n,a,b]=r.stats;
   const metadata=r.type==='Rechtsgebiet';
-  $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,r.subject].filter(Boolean).join(' · '))+'</span><div class="export-actions"><button id="exportSvg" title="Vektorgrafik, 180 mm breit">SVG ↓</button><button id="exportPng" title="180 mm breit, 300 dpi">PNG ↓</button><button id="csv">CSV ↓</button></div></div><p id="exportStatus" class="note" role="status" hidden></p><h2>'+esc(r.label)+'</h2>'+
+  $('detail').innerHTML='<div class="topline"><span class="tag">'+esc([r.court,r.type,scopeLabel(r),r.subject].filter(Boolean).join(' · '))+'</span><div class="export-actions"><button id="exportSvg" title="Vektorgrafik, 180 mm breit">SVG ↓</button><button id="exportPng" title="180 mm breit, 300 dpi">PNG ↓</button><button id="csv">CSV ↓</button></div></div><p id="exportStatus" class="note" role="status" hidden></p><h2>'+esc(r.label)+'</h2>'+
+    (r.selection?'<p class="note">'+esc(selectionLabels[r.selection])+
+      (['recent','historic','retained'].includes(r.selection)?' · nur beschreibend, ohne Signaltest':'')+'</p>':'')+
     '<dl><div><dt>Treffer</dt><dd>'+num(b)+'</dd></div><div><dt>'+(metadata?'Urteile mit Rechtsgebiet':'Auswertbare Texte')+'</dt><dd>'+num(a)+'</dd></div><div><dt>Anteil</dt><dd>'+pct(b,a)+'</dd></div></dl>'+
     '<div id="chart"></div>'+
-    signals(r).map(s=>{
+    signals(r).map((s,index)=>{
       const [h1,n1]=s.before,[h2,n2]=s.after;
-      return '<div class="signal"><b>'+(s.kind==='break'?'Strukturbruch':'Frühes Signal')+' · '+esc(db.quarters[s.index])+' · '+diff(s)+'</b><p>'+esc(db.quarters[s.start])+' – '+esc(db.quarters[s.index-1])+' im Vergleich zu '+esc(db.quarters[s.index])+' – '+esc(db.quarters[s.end-1])+'</p><p>'+pct(h1,n1)+' ('+h1+'/'+n1+') → '+pct(h2,n2)+' ('+h2+'/'+n2+')</p><small>q '+(s.q<.001?'&lt; 0,001':s.q.toFixed(3).replace('.',','))+(s.kind==='break'?' · Stabilität '+pct(s.stability,1):'')+'</small>'+
+      const relative=h1?(delta(s)>0?'+':'')+decimal(delta(s)*n1/h1)+' %':'nicht definiert (Ausgangswert 0 %)';
+      const qText=q=>q<.001?'&lt; 0,001':q.toFixed(3).replace('.',',');
+      return '<div class="signal"><b>'+(s.kind==='break'?'Strukturbruch':'Frühes Signal')+' · '+esc(db.quarters[s.index])+' · '+diff(s)+'</b><p>'+esc(db.quarters[s.start])+' – '+esc(db.quarters[s.index-1])+' im Vergleich zu '+esc(db.quarters[s.index])+' – '+esc(db.quarters[s.end-1])+'</p><p>'+pct(h1,n1)+' ('+h1+'/'+n1+') → '+pct(h2,n2)+' ('+h2+'/'+n2+')</p>'+
+        '<p>Relative Änderung '+relative+'</p>'+
+        (s.ci?'<p>95-%-Konfidenzintervall der Differenz bei festen Zeiträumen<br>'+decimal(s.ci[0])+' bis '+decimal(s.ci[1])+' Pp.</p>':'')+
+        '<small>q (BH) '+qText(s.q)+(s.by_q!=null?' · q (BY) '+qText(s.by_q):'')+'</small>'+
+        (s.kind==='break'?stabilityHint(s,index):'')+
         (s.examples?.length?'<details><summary>Belege zum Signal</summary>'+s.examples.map(example).join('')+'</details>':'')+'</div>';
     }).join('')+
     '<details><summary>Quartalswerte anzeigen</summary>'+table(headers,r.quarters.map(([n,a,h],i)=>[db.quarters[i],num(n),num(a),num(h),pct(h,a)]).reverse())+'</details>'+
     (r.examples?.length?'<h3>Aus den Urteilen</h3>'+r.examples.map(example).join(''):'');
+  bindStabilityHints();
   chart(r);
   for(const format of ['svg','png']) {
     const button=$('export'+(format==='svg'?'Svg':'Png'));
@@ -286,7 +384,7 @@ function detail() {
     const csv=[headers.slice(0,4),...r.quarters.map((v,i)=>[db.quarters[i],...v])].map(row=>row.join(';')).join('\r\n');
     const link=document.createElement('a');
     link.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}));
-    link.download='lawdb-'+r.court+'-'+r.label.replace(/[^\p{L}\d]+/gu,'-').slice(0,65)+'.csv';
+    link.download='lawdb-'+r.court+'-'+(r.scope?r.scope+'-':'')+r.label.replace(/[^\p{L}\d]+/gu,'-').slice(0,65)+'.csv';
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
@@ -302,13 +400,14 @@ $('list').onclick=e=>{
   detail();
   if(window.innerWidth<=800) $('detail').scrollIntoView({block:'start'});
 };
+$('scope').onchange=e=>change({scope:e.target.value,key:'',subject:''});
 $('court').onchange=e=>change({court:e.target.value,key:'',subject:''});
 $('subject').onchange=e=>change({subject:e.target.value,key:'',kind:state.kind==='Rechtsgebiet'?'':state.kind});
 for(const id of ['kind','direction','from']){
   $(id).onchange=e=>change({[id]:e.target.value,key:'',subject:id==='kind'&&e.target.value==='Rechtsgebiet'?'':state.subject});
 }
 $('search').oninput=e=>change({q:e.target.value,key:''});
-$('clear').onclick=()=>change({topic:'',court:'',subject:'',q:'',key:'',kind:'',direction:'',from:''});
+$('clear').onclick=()=>change({topic:'',court:'',scope:'',subject:'',q:'',key:'',kind:'',direction:'',from:''});
 window.addEventListener('resize',()=>{if(!$('grid').hidden) quarterResize?.()});
 async function getLatest(){
   if(typeof DecompressionStream!=='undefined'){

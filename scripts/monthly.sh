@@ -28,16 +28,19 @@ export OMP_WAIT_POLICY=PASSIVE
 export TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1
 corpus="$work/corpus.parquet"
 topics="$work/topics.json"
+# The reproducible download includes both analysis columns and the exact
+# catalog. Keep all intermediate n-grams inside the locked job directory.
+download="$work/download.parquet"
 args=()
 if [[ ${DISCOVERY_SEMANTIC:-0} == 1 ]]; then args+=(--semantic); fi
 "$py" -m discovery.export --output "$corpus" --through "$through"
 unset LAWDB_PASSWORD
 exports_dir="${DISCOVERY_EXPORTS_DIR:-$D/exports}"
-"$py" -m discovery.store_export --source "$corpus" --exports-dir "$exports_dir" --key corpus --through "$through"
 "$py" -m discovery.topics "$corpus" "$D/models" "$topics" "${args[@]}"
-# Only derived public artifacts may be readable by the web server.
-umask 022
-"$py" -m discovery.build "$corpus" "$topics" "${DISCOVERY_PUBLIC:-$PWD/public/data}" "$through"
+# Make only the destination traversable. publish() sets report modes explicitly.
+(umask 022; mkdir -p "${DISCOVERY_PUBLIC:-$PWD/public/data}")
+TMPDIR="$work" "$py" -m discovery.build "$corpus" "$topics" "${DISCOVERY_PUBLIC:-$PWD/public/data}" "$through" --download "$download"
+"$py" -m discovery.store_export --source "$download" --exports-dir "$exports_dir" --key corpus --through "$through"
 
 # Observations has its own private stream and shares the job lock.
 flock -u 9
