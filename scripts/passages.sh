@@ -27,6 +27,8 @@ if [[ ${1:-} != --resume ]]; then
     mkdir -m 700 "$work"
     date -d yesterday +%F > "$work/asof"
     "$py" -m discovery.export --full --through "$(cat "$work/asof")" --output "$work/raw.parquet"
+    exports_dir="${DISCOVERY_EXPORTS_DIR:-$D/exports}"
+    "$py" -m discovery.store_export --source "$work/raw.parquet" --exports-dir "$exports_dir" --key full --through "$(cat "$work/asof")"
     "$py" -m discovery.corpus prepare "$home" "$out"
     rm -f -- "$work/raw.parquet"
     touch "$work/ready"

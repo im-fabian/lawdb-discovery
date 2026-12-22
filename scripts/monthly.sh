@@ -32,6 +32,8 @@ args=()
 if [[ ${DISCOVERY_SEMANTIC:-0} == 1 ]]; then args+=(--semantic); fi
 "$py" -m discovery.export --output "$corpus" --through "$through"
 unset LAWDB_PASSWORD
+exports_dir="${DISCOVERY_EXPORTS_DIR:-$D/exports}"
+"$py" -m discovery.store_export --source "$corpus" --exports-dir "$exports_dir" --key corpus --through "$through"
 "$py" -m discovery.topics "$corpus" "$D/models" "$topics" "${args[@]}"
 # Only derived public artifacts may be readable by the web server.
 umask 022

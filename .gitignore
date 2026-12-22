@@ -1,8 +1,10 @@
 .venv/
 .env
+.env.mail
 __pycache__/
 *.pyc
 *.parquet
+*.parquet.gz
 public/data/
 .pytest_cache/
 .DS_Store
