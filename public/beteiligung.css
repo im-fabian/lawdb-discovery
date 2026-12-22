@@ -21,4 +21,6 @@
 #beteiligung .bColFill.is-inst{background:#a74320}
 #beteiligung .bColLabelWrap{position:relative;width:30px;height:125px;overflow:visible}
 #beteiligung .bColLabel{position:absolute;top:6px;right:11px;font-size:.74rem;line-height:1.1;white-space:nowrap;transform-origin:top right;transform:rotate(-42deg);color:#162d36;max-width:155px;overflow:hidden;text-overflow:ellipsis}
+#beteiligung .bColLabelNum{display:block;padding-top:.35rem;font-size:.78rem;font-variant-numeric:tabular-nums;color:#162d36;text-align:center}
+#beteiligung .bColAxisNote{text-align:center;font-size:.82rem;color:#506367;margin:.25rem 0 0}
 @media(min-width:960px){#beteiligung .bColChart{min-width:100%;justify-content:space-between}#beteiligung .bColItem{flex:1 1 0;min-width:26px;max-width:44px;width:auto}}

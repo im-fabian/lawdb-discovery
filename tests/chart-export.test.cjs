@@ -25,6 +25,10 @@ test('barFigure creates valid standalone landscape SVG with escaped labels and l
  parse(govOnly.svg);
  assert.ok(govOnly.width>govOnly.height);
  assert.ok(!govOnly.svg.includes('EU-Organ / -Einrichtung'));
+ const dist=barFigure({title:'Verfahren nach Anzahl der Beteiligten',subtitle:'EuGH',rows:[{label:'1',kind:'government',count:10},{label:'2',kind:'government',count:5}],horizontalLabels:true,xAxisLabel:'Anzahl der Mitgliedstaaten je Verfahren'});
+ parse(dist.svg);
+ assert.ok(dist.svg.includes('Anzahl der Mitgliedstaaten je Verfahren'));
+ assert.ok(!dist.svg.includes('rotate(-42'));
  assert.throws(()=>barFigure({title:'Leer',rows:[]}),/Keine Daten/);
 });
 test('yearFigure creates valid standalone SVG for lines with gaps, dashed overflow and stacked bars',()=>{

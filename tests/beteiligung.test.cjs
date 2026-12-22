@@ -57,3 +57,16 @@ test('actor group filter hides institutions and prevents commission from inflati
  assert.ok(P.keys.includes('bKind'));
  assert.ok(P.keys.includes('bReferral'));
 });
+test('distribution counts procedures by number of active participants and fills gaps',()=>{
+ const d2={actors,subjects:[],documents:[
+  doc(10,'2019-01-01',['DE','GB','NO','COM']),
+  doc(11,'2021-01-01',['DE','COM']),
+  doc(12,'2021-02-01',['COM']),
+  doc(13,'2021-03-01',[]),
+  doc(14,'2021-04-01',['DE','GB','NO'])
+ ]};
+ assert.deepEqual(P.model(d2,{}).distribution,[{participants:1,count:2},{participants:2,count:1},{participants:3,count:1}]);
+ assert.deepEqual(P.model(d2,{bKind:'governments'}).distribution,[{participants:1,count:2},{participants:2,count:1}]);
+ assert.deepEqual(P.model(d2,{bKind:'governments',bScope:'all'}).distribution,[{participants:1,count:1},{participants:2,count:0},{participants:3,count:2}]);
+ assert.deepEqual(P.model(d2,{bKind:'institutions'}).distribution,[{participants:1,count:3}]);
+});

@@ -72,7 +72,8 @@ function barFigure(spec){
  const top=146+title.length*32+Math.max(0,meta.length-1)*18,bottom=top+plotH;
  const hasLegend=rows.some(r=>r.kind==='government')&&rows.some(r=>r.kind!=='government');
  const footLines=spec.footnotes||[];
- const labelZone=155;
+ const horizontalLabels=!!spec.horizontalLabels;
+ const labelZone=horizontalLabels?(spec.xAxisLabel?66:44):155;
  const height=bottom+labelZone+(hasLegend?28:0)+footLines.length*19+20;
  const max=Math.max(1,...rows.map(r=>r.count));
  const tickStep=Math.max(1,Math.ceil(max/4));
@@ -97,10 +98,15 @@ function barFigure(spec){
   if(h)out.push('<rect x="'+bx.toFixed(1)+'" y="'+by.toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+h.toFixed(1)+'" fill="'+fill+'" rx="2"/>');
   if(showValues&&r.count>0)text(cx.toFixed(1),(by-5).toFixed(1),Number(r.count).toLocaleString('de-DE'),rows.length>28?10:11,'text-anchor="middle" fill="#162d36"');
   const labelText=String(r.label||'');
-  const shortLabel=labelText.length>28?labelText.slice(0,27)+'…':labelText;
-  const lx=(cx+2).toFixed(1),ly=(bottom+12).toFixed(1);
-  out.push('<text x="'+lx+'" y="'+ly+'" font-size="'+(rows.length>30?10:11.5)+'" text-anchor="end" fill="#162d36" transform="rotate(-42 '+lx+' '+ly+')">'+xml(shortLabel)+'</text>');
+  if(horizontalLabels){
+   text(cx.toFixed(1),(bottom+20).toFixed(1),labelText,rows.length>30?10:12,'text-anchor="middle" fill="#162d36"');
+  }else{
+   const shortLabel=labelText.length>28?labelText.slice(0,27)+'…':labelText;
+   const lx=(cx+2).toFixed(1),ly=(bottom+12).toFixed(1);
+   out.push('<text x="'+lx+'" y="'+ly+'" font-size="'+(rows.length>30?10:11.5)+'" text-anchor="end" fill="#162d36" transform="rotate(-42 '+lx+' '+ly+')">'+xml(shortLabel)+'</text>');
+  }
  });
+ if(horizontalLabels&&spec.xAxisLabel)text(((left+right)/2).toFixed(1),(bottom+44).toFixed(1),spec.xAxisLabel,12.5,'text-anchor="middle" fill="#506367"');
  let fy=bottom+labelZone;
  if(hasLegend){
   out.push('<rect x="36" y="'+(fy-11)+'" width="18" height="12" fill="#006b60" rx="2"/>');text(60,fy,'Regierung / Mitgliedstaat',13);
