@@ -13,7 +13,7 @@ const passageKeys=['pCourt','pSubject','pTopic','pSub','pKind','pBreadth','pIssu
 let showPassages=false;
 function navigation(){
   $('nav').innerHTML=Object.entries(pages).filter(([k])=>k!=='passagen'||showPassages)
-    .sort(([a,[al]],[b,[bl]])=>a==='bericht'?-1:b==='bericht'?1:al.localeCompare(bl,'de'))
+    .sort(([a,[al]],[b,[bl]])=>a==='bericht'?-1:b==='bericht'?1:a==='korpus'?1:b==='korpus'?-1:al.localeCompare(bl,'de'))
     .map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
 }
 async function checkPassages(){

@@ -34,8 +34,8 @@ test('persons bootstraps without legacy data, navigation sorts and clears role f
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal(rendered[0].nActor,'r');assert.equal(element('personen').hidden,false);assert.equal(element('content').hidden,false);assert.equal(element('status').hidden,true);
  const navLabels=()=>[...element('nav').innerHTML.matchAll(/>([^<]+)<\/a>/g)].map(m=>m[1]);
- assert.equal(navLabels()[0],'Überblick');assert.deepEqual(navLabels().slice(1),navLabels().slice(1).sort((a,b)=>a.localeCompare(b,'de')));
- vm.runInContext('showPassages=true;navigation()',context);assert.ok(navLabels().includes('Textstellen'));assert.deepEqual(navLabels().slice(1),navLabels().slice(1).sort((a,b)=>a.localeCompare(b,'de')));
+ assert.equal(navLabels()[0],'Überblick');assert.equal(navLabels().at(-1),'Korpus & Methodik');assert.deepEqual(navLabels().slice(1,-1),navLabels().slice(1,-1).sort((a,b)=>a.localeCompare(b,'de')));
+ vm.runInContext('showPassages=true;navigation()',context);assert.ok(navLabels().includes('Textstellen'));assert.equal(navLabels().at(-1),'Korpus & Methodik');assert.deepEqual(navLabels().slice(1,-1),navLabels().slice(1,-1).sort((a,b)=>a.localeCompare(b,'de')));
  vm.runInContext("change({nActor:'s'})",context);assert.equal(rendered.at(-1).nActor,'s');
  vm.runInContext("change({page:'jahre'})",context);const params=new URLSearchParams(location.hash.slice(1));for(const key of Persons.keys)assert.equal(params.has(key),false);assert.equal(element('personen').hidden,true);
 });
