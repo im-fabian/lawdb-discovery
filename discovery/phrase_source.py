@@ -1,4 +1,13 @@
-"""Court reasoning and reproducible phrase catalogues in the monthly snapshot."""
+"""Court reasoning and reproducible phrase catalogues in the monthly snapshot.
+
+==============================================================================
+WICHTIGER HINWEIS ZUR DOKUMENTATION
+==============================================================================
+Wenn an diesem Skript etwas geändert wird (insbesondere an den erlaubten
+Segmenttypen in `reasons()`), MUSS die Methodik-Dokumentation in den Modalen
+„Wie werden diese Daten ermittelt" in `public/discovery.js` (`phraseMethod()`
+und `breaksMethod()`) entsprechend angepasst werden!
+"""
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile

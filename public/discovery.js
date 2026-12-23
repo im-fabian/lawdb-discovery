@@ -132,8 +132,69 @@ function signalMethod(){
     '<p>Frühe Signale vergleichen die letzten vier mit den zwölf vorherigen abgeschlossenen Quartalen bei q ≤ 0,10 ohne Bootstrap. Bei einem bereits erkannten jüngeren Strukturbruch kann das frühe Signal entfallen. Die Korrektur nach Benjamini und Hochberg (BH) verwendet pro Reihe den kleinsten p-Wert und erfolgt je Gericht getrennt für beide Signalarten. Formulierungen bilden je Textgrundlage eigene Testgruppen. Das zusätzliche q nach Benjamini und Yekutieli (BY) zeigt, wie sich eine strengere Korrektur bei abhängigen Reihen auswirkt.</p>'+
     '<p>Die absolute Änderung in Prozentpunkten (Pp.) ist der spätere Anteil abzüglich des früheren. Die relative Änderung bezieht sich auf den früheren Anteil und entfällt, wenn er null war. Das 95-%-Konfidenzintervall nach Newcombe mit Wilson-Grenzen beschreibt die Differenz bei festen Zeiträumen. Es berücksichtigt die nachträgliche Auswahl der Zeiträume nicht. Alle Hinweise sind explorativ.</p>';
 }
+function breaksMethod(){
+  /* DOKU-SYNC: Inhalte müssen bei Änderungen in discovery/signals.py,
+     discovery/build.py, discovery/export.py, discovery/phrases.py,
+     discovery/phrase_source.py oder discovery/topics.py hier aktualisiert werden. */
+  const asof=esc(db.asof||'–');
+  const startYear=esc(db.start??'–');
+  const endYear=esc((db.asof||'').slice(0,4)||'–');
+  const modelLine=db.model?' · Themenmodell: <strong>'+esc(db.model)+'</strong>':'';
+  return '<p class="bModalLead">Die Ansicht „Wendepunkte im Zeitverlauf“ zeigt ausschließlich statistisch bestätigte <strong>historische Strukturbrüche</strong> (<code>kind === &quot;break&quot;</code>) in den Quartalszeitreihen von EuGH und EuG. Frühe Signale ohne Bootstrap-Prüfung erscheinen hier nicht. Datenstand: <strong>'+asof+'</strong> · Zeitraum: <strong>'+startYear+'–'+endYear+'</strong>'+modelLine+'.</p>'+ 
+    '<h3>1. Daten direkt aus InfoCuria / LawDB (<code>discovery/export.py</code>)</h3>'+ 
+    '<p>Alle Rohdaten stammen aus einer konsistenten Read-Only-Snapshot-Transaktion (<code>REPEATABLE READ</code>):</p>'+ 
+    '<ul>'+ 
+      '<li><strong>Gericht:</strong> <code>courts.slug IN (&#39;eugh&#39;, &#39;eug&#39;)</code> → angezeigt als EuGH bzw. EuG.</li>'+ 
+      '<li><strong>Entscheidungstyp:</strong> <code>decision_type IN (&#39;ARRET&#39;, &#39;ARRET_DR&#39;, &#39;ARRET_NP&#39;, &#39;ARRET_EXT&#39;, &#39;JUDG&#39;, &#39;JUDGMENT&#39;)</code>. Verweise (z.&nbsp;B. <code>ARRET_REF</code>) und Beschlüsse sind ausgeschlossen.</li>'+ 
+      '<li><strong>Stichtag:</strong> <code>decision_date &lt;= Stichtag</code> (<code>--through</code>). In die Signalerkennung gehen nur <strong>vollständig abgeschlossene Quartale</strong> ein.</li>'+ 
+      '<li><strong>Rechtsgebiete:</strong> Amtliche Codes aus <code>subject_matter_codes</code> und deutsche Bezeichnungen aus <code>subject_matter_labels</code> (Rückfallwert: Code).</li>'+ 
+      '<li><strong>Deutscher Volltext:</strong> <code>decision_expressions</code> mit <code>language=&#39;de&#39;</code> und <code>variant=&#39;full_text&#39;</code> (verknüpft über <code>document_contents</code>).</li>'+ 
+    '</ul>'+ 
+    '<h3>2. Textsegmentierung &amp; eingesetzte RegEx-Filter</h3>'+ 
+    '<p>Aus dem deutschen Volltext werden die relevanten Abschnitte abgetrennt und Störartefakte herausgefiltert. Folgende reguläre Ausdrücke und Wortfilter kommen dabei direkt zum Einsatz:</p>'+ 
+    '<h4>Abschnittserkennung in <code>discovery/export.py</code></h4>'+
+    '<pre>'+esc(String.raw`REASONS   = (?im)^\s*(?:[IVX]+[. –-]+)?(?:Würdigung (?:durch |seitens )?(?:den |des )?Gericht(?:s|shof(?:s|es)?)|rechtliche Würdigung|Entscheidungsgründe|zur Begründetheit|zur Sache)\s*:?\s*$
+QUESTION  = (?im)^\s*(?:zu den (?:Vorlage)?fragen|zur (?:ersten |zweiten |dritten )?(?:Vorlage)?frage|zur Klage|zum Rechtsmittel)\s*:?\s*$
+COSTS     = (?im)^\s*(?:Kosten(?:entscheidung)?|Zu den Kosten)\s*:?\s*$
+OPERATIVE = (?i)aus diesen Gründen (?:hat|entscheidet|erkennt|wird)\b
+REFERENZ  = ^Der vollständige Wortlaut eines für die .Stahlträger  (oder Text ∈ {"auszug", "tenor", "urteil"})
+TENOR     = (?im)^tenor\s*:?$`) +'</pre>'+
+    '<p>Einträge ohne Text (<code>missing</code>) oder reine Verweise (<code>reference</code>) werden nicht in die Textanalyse aufgenommen. Für den Bereich „Erkannte Gründe“ (<code>reasons_text</code>) übernimmt <code>discovery/phrase_source.py</code> nur Segmente der Typen <code>reasons</code>, <code>admissibility</code> und <code>jurisdiction</code>.</p>'+
+    '<h4>Formulierungs-Tokenisierung in <code>discovery/phrases.py</code></h4>'+
+    '<pre>'+esc(String.raw`_TOKEN  = [^\W\d_]+|\d+|[.!?;:\r\n]
+_MARGIN = (?m)^[ \t]*(?:\(\d+\)|\d+[.)]?)[ \t]+`) +'</pre>'+
+    '<p>Randnummern werden durch gleich lange Leerzeichen ersetzt, damit Fundstellen-Offsets unverändert bleiben. Zahlen werden als <code>#</code> normiert. Abkürzungen (<code>art, abs, rn, randnr, randnrn, nr, nrn, s, vgl, bzw, buchst, lit, dr, prof</code>) unterbrechen keinen Satz. Reine Funktionswortfolgen und offene Endungen (<code>_OPEN_END</code>, <code>_FUNCTION</code>) werden verworfen.</p>'+
+    '<h4>Themen-Filter &amp; Belegsuche in <code>discovery/topics.py</code> / <code>discovery/build.py</code></h4>'+
+    '<pre>'+esc(String.raw`_ARTIFACT     = (?:[a-zäöü]*nungnr|derkanzler[a-z]*|rechtssachen?[ctf]|nachanhörung[a-zäöü]*|erstekammer|aufgrundderprozessakten|dergerichtshof[a-z]*|eurlex|nbsp|ampnbsp|cellar|doclang|docid|celex)
+token_pattern = (?u)\b[^\W\d_]{4,}\b   (TfidfVectorizer)
+WORD          = [^\W\d_]+              (Belegposition in build.py, ss ↔ ß)`) +'</pre>'+
+    '<p>Groß-/Kleinschreibung sowie <code>ß</code>, <code>ẞ</code> und <code>ss</code> werden vereinheitlicht. Kopfzeilen-Artefakte (<code>{&quot;juridique&quot;, &quot;avis&quot;, &quot;important&quot;}</code>), rein formale Label-Kombinationen (<code>_FORMAL</code>) und zu allgemeine Themenlabels (<code>_GENERIC</code>) werden in <code>keep_labels()</code> ausgefiltert.</p>'+ 
+    '<h3>3. Berechnete Zeitreihen (<code>discovery/build.py</code>)</h3>'+ 
+    '<p>Auf Basis der Rohdaten und Textauszüge erzeugt <code>build.py</code> Quartalszeitreihen <code>[Gesamt, Bezugsgröße, Treffer]</code> getrennt für EuGH und EuG:</p>'+ 
+    '<div class="bModalScroll"><table><thead><tr><th>Reihenart</th><th>Quelle</th><th>Bezugsgröße (Nenner)</th><th>Aufnahme- &amp; Testregeln</th></tr></thead><tbody>'+ 
+      '<tr><td><strong>Rechtsgebiet</strong></td><td>Direkt aus InfoCuria (<code>subject_matter_labels</code>)</td><td>Urteile mit mind. einer Rechtsgebietsangabe</td><td>Mind. 5 Urteile. Testfamilie je Gericht.</td></tr>'+ 
+      '<tr><td><strong>Thema</strong></td><td>Berechnet per Themenmodell (<code>topics.py</code>)</td><td>Auswertbare deutsche Texte (<code>text</code>)</td><td>Mind. 5 Urteile; pro Rechtsgebiet (≥ 150 Urteile) Top 8.</td></tr>'+ 
+      '<tr><td><strong>Formulierung</strong></td><td>Berechnet als 3–8-Wort-Folge (<code>phrases.py</code>)</td><td>Auswertbare Texte in <code>reasons_text</code> bzw. <code>full_text</code></td><td>Mind. 5 Urteile; pro Rechtsgebiet (≥ 150 Urteile) Top 12. Reihen aus <code>recent</code>, <code>historic</code> oder <code>retained</code> ohne Signaltest.</td></tr>'+ 
+    '</tbody></table></div>'+ 
+    '<h3>4. Statistische Brucherkennung (<code>discovery/signals.py</code>)</h3>'+ 
+    '<ol>'+ 
+      '<li><strong>Abdeckungsgrenze:</strong> Quartale mit weniger als 80&nbsp;% Textabdeckung (<code>5 * available &gt;= 4 * total</code>) unterbrechen die Reihe strikt — über Datenlücken hinweg werden keine Brüche gesucht.</li>'+ 
+      '<li><strong>Blockbildung:</strong> Betrachtet werden nur zusammenhängende Blöcke mit mindestens 8 aktiven Quartalen, mindestens 60 Beobachtungen (<code>n &gt;= 60</code>) und echter Variation (<code>0 &lt; h &lt; n</code>).</li>'+ 
+      '<li><strong>Bruchpunktsuche (PELT):</strong> Der PELT-Algorithmus (<code>min_size=4, jump=1</code>) minimiert die negative binomiale Log-Likelihood mit BIC-Strafe <code>log(n)</code>.</li>'+ 
+      '<li><strong>Segmentvergleich &amp; Bonferroni:</strong> Jedes Segment benötigt mind. 4 aktive Quartale und 30 Beobachtungen. Der zweiseitige exakte Fisher-Test wird mit <code>2 * len(runs) * trials</code> multipliziert (<code>length - 7</code> bei einem Bruch bzw. <code>C(length - 5, 3)</code> bei mehreren Brüchen).</li>'+ 
+      '<li><strong>Rand-Schutz:</strong> Liegt der Bruch genau 4 Quartale vom Blockrand entfernt und ist ein anderer Schnitt um mehr als <code>log(n + m)</code> besser, wird er als Randartefakt verworfen.</li>'+ 
+      '<li><strong>Bootstrap-Stabilität:</strong> 500 parametrische Bootstrap-Läufe (fester Seed <code>202612</code>) simulieren Treffer bei festen Quartalsumfängen aus den geschätzten Segmentraten. Ein Bruch wird nur behalten, wenn er in mindestens <strong>80&nbsp;%</strong> der Läufe innerhalb von ±2 Quartalen erneut gefunden wird.</li>'+ 
+      '<li><strong>Multiples Testen (FDR):</strong> Getrennt je Testfamilie und Signalart erfolgt die Korrektur nach Benjamini-Hochberg (<strong>q&nbsp;≤&nbsp;0,05</strong> für die Anzeige) sowie zusätzlich nach Benjamini-Yekutieli (<code>by_q</code>) als strengere Sensitivitätskennzahl.</li>'+ 
+      '<li><strong>Effektgröße:</strong> Die Änderung in Prozentpunkten (Pp.) wird mit einem beschreibenden Newcombe-95-%-Konfidenzintervall auf Basis von Wilson-Grenzen ausgegeben.</li>'+ 
+    '</ol>'+ 
+    '<h3>5. Grenzen &amp; Pflegehinweis</h3>'+ 
+    '<ul>'+ 
+      '<li>Alle Strukturbrüche sind <strong>explorativ</strong>. Auch Änderungen des Fallmixes, neue Verfahrensarten oder eine veränderte Übersetzungspraxis können einen Bruch auslösen.</li>'+ 
+      '<li>Bei Änderungen an <code>discovery/signals.py</code>, <code>discovery/build.py</code>, <code>discovery/export.py</code>, <code>discovery/phrases.py</code>, <code>discovery/phrase_source.py</code> oder <code>discovery/topics.py</code> muss diese Dokumentation synchron angepasst werden.</li>'+ 
+    '</ul>';
+}
 $('phraseOpen').onclick=()=>{
-  $('phraseBody').innerHTML=phraseMethod()+signalDescription();
+  $('phraseBody').innerHTML=state.page==='brueche'?breaksMethod():phraseMethod()+signalDescription();
   $('phraseModal').showModal();
   $('phraseBody').scrollTop=0;
 };
@@ -192,9 +253,9 @@ function render() {
   const stamp=(passages||participation||persons)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
   $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
-  const language=state.page==='sprache';
-  $('phraseInfo').hidden=!language;
-  if(!language&&$('phraseModal').open)$('phraseModal').close();
+  const language=state.page==='sprache', breaks=state.page==='brueche';
+  $('phraseInfo').hidden=!language&&!breaks;
+  if(!language&&!breaks&&$('phraseModal').open)$('phraseModal').close();
   $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation||persons;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;

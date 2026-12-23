@@ -5,8 +5,9 @@ WICHTIGER HINWEIS ZUR DOKUMENTATION
 ==============================================================================
 Wenn an diesem Skript etwas geändert wird (insbesondere am Themenmodell,
 an `VERSION`, `ENCODER` oder den Filterregeln in `keep_labels()`), MUSS die
-Methodik-Dokumentation im Modal „Wie werden diese Daten ermittelt" in
-`public/jahre.js` entsprechend angepasst werden!
+Methodik-Dokumentation in den Modalen „Wie werden diese Daten ermittelt" in
+`public/jahre.js` und `public/discovery.js` (`breaksMethod()` für
+„Wendepunkte im Zeitverlauf") entsprechend angepasst werden!
 """
 import argparse
 import hashlib

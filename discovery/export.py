@@ -6,7 +6,8 @@ WICHTIGER HINWEIS ZUR DOKUMENTATION
 Wenn an diesem Skript etwas geändert wird (insbesondere an `JUDGMENTS`,
 `FILTER`, `sections()` oder der Rechtsgebiets-/Volltextauswahl), MUSS die
 Methodik-Dokumentation in den Modalen „Wie werden diese Daten ermittelt" in
-`public/jahre.js`, `public/beteiligung.js` und `public/personen.js`
+`public/jahre.js`, `public/beteiligung.js`, `public/personen.js` und
+`public/discovery.js` (`breaksMethod()` für „Wendepunkte im Zeitverlauf")
 entsprechend angepasst werden!
 """
 import argparse

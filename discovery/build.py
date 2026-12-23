@@ -4,9 +4,11 @@
 WICHTIGER HINWEIS ZUR DOKUMENTATION
 ==============================================================================
 Wenn an diesem Skript etwas geändert wird (insbesondere an der Aggregation von
-`annual` für `Gesamt`, `Rechtsgebiet` und `Thema`, an `coverage` oder an den
-Auswahl-/Zählregeln), MUSS die Methodik-Dokumentation im Modal „Wie werden
-diese Daten ermittelt" in `public/jahre.js` entsprechend angepasst werden!
+`annual` für `Gesamt`, `Rechtsgebiet` und `Thema`, an `coverage`,
+`test_families()`, `WORD` oder den Auswahl-/Zählregeln), MUSS die
+Methodik-Dokumentation in den Modalen „Wie werden diese Daten ermittelt" in
+`public/jahre.js` und `public/discovery.js` (`breaksMethod()` für
+„Wendepunkte im Zeitverlauf") entsprechend angepasst werden!
 """
 from collections import Counter, defaultdict
 from datetime import date, timedelta

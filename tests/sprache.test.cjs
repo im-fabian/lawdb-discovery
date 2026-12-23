@@ -87,3 +87,18 @@ test('early signals have no bootstrap stability or corresponding tooltip',async(
   assert.match(el.detail.innerHTML,/Frühes Signal/);
   assert.doesNotMatch(el.detail.innerHTML,/Zeitliche Stabilität des Strukturbruchs|statistischen Simulationen|role="tooltip"/);
 });
+test('brueche shows the methodology button and opens the structural-break documentation modal',async()=>{
+  const {el,go}=await explorer();
+  go('#page=brueche');
+  assert.equal(el.phraseInfo.hidden,false);
+  el.phraseOpen.onclick();
+  assert.equal(el.phraseModal.open,true);
+  assert.match(el.phraseBody.innerHTML,/InfoCuria/);
+  assert.match(el.phraseBody.innerHTML,/REASONS\s*=/);
+  assert.match(el.phraseBody.innerHTML,/discovery\/signals\.py/);
+  assert.match(el.phraseBody.innerHTML,/500 parametrische Bootstrap-Läufe/);
+  el.phraseClose.onclick();
+  assert.equal(el.phraseModal.open,false);
+  go('#page=themen');
+  assert.equal(el.phraseInfo.hidden,true);
+});

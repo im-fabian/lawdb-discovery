@@ -1,5 +1,14 @@
 """Discover German formulae independently per court, using all eligible texts.
 
+==============================================================================
+WICHTIGER HINWEIS ZUR DOKUMENTATION
+==============================================================================
+Wenn an diesem Skript etwas geändert wird (insbesondere an `CURATED`, `QUOTAS`,
+`_TOKEN`, `_MARGIN`, `_ABBREVIATIONS`, `_OPEN_END`, `_FUNCTION` oder der
+Redundanzfilterung), MUSS die Methodik-Dokumentation in den Modalen
+„Wie werden diese Daten ermittelt" in `public/discovery.js` (`phraseMethod()`
+und `breaksMethod()`) entsprechend angepasst werden!
+
 The private scratch files are compressed and contain original vocabulary.
 Keep TMPDIR outside the web root. Selection never depends on document IDs,
 input order, hash randomisation or how documents are batched.
