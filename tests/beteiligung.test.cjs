@@ -70,28 +70,45 @@ test('distribution counts procedures by number of active participants and fills 
  assert.deepEqual(P.model(d2,{bKind:'governments',bScope:'all'}).distribution,[{participants:1,count:1},{participants:2,count:0},{participants:3,count:2}]);
  assert.deepEqual(P.model(d2,{bKind:'institutions'}).distribution,[{participants:1,count:3}]);
 });
-test('startup fetches both datasets in parallel and shares pending participation requests',async()=>{
+test('startup fetches all three datasets in parallel and reuses requests during navigation',async()=>{
  const fs=require('node:fs'),vm=require('node:vm');
  const ranking='#bView=ranking&bCourt=EuGH&bKind=governments&bReferral=with_origin&page=beteiligung';
- for(const hash of ['',ranking]){
+ for(const hash of ['',ranking,'#page=passagen']){
   const location={hash},requests=[],elements={};
+  let resolvePassages;
   const context=vm.createContext({URLSearchParams,location,Persons:{keys:[]},DecompressionStream,
    document:{getElementById:id=>elements[id]??={}},
    window:{addEventListener(){}},
-   // Keep responses pending to ensure neither fetch waits for the other.
-   fetch:url=>{requests.push(url);return new Promise(()=>{});}
+   // Keep responses pending to verify that all downloads start independently.
+   fetch:(url,{method='GET'}={})=>{
+    requests.push({url,method});
+    return new Promise(resolve=>{if(url==='data/passages.json')resolvePassages=resolve;});
+   }
   });
-  for(const file of ['beteiligung','discovery']){
+  for(const file of ['passagen','beteiligung','discovery']){
    vm.runInContext(fs.readFileSync(require.resolve('../public/'+file+'.js'),'utf8'),context);
   }
   await new Promise(resolve=>setImmediate(resolve));
-  assert.ok(requests.includes('data/latest.json.gz'));
-  const observations=()=>requests.filter(url=>url==='data/observations.json').length;
-  assert.equal(observations(),1);
+  function checkDownloads(){
+   for(const file of ['latest.json.gz','observations.json','passages.json']){
+    const url='data/'+file;
+    assert.deepEqual(requests.filter(r=>r.url===url),[{url,method:'GET'}]);
+   }
+  }
+  checkDownloads();
+  for(const next of [ranking,'#page=passagen']){
+   location.hash=next;
+   vm.runInContext('render()',context);
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(elements[next===ranking?'beteiligung':'passagen'].hidden,false);
+   checkDownloads();
+  }
+  // Leave the view before the response arrives to skip mounting the full UI.
   location.hash=ranking;
   vm.runInContext('render()',context);
+  resolvePassages(new Response('{}',{headers:{'Content-Type':'application/json'}}));
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(elements.beteiligung.hidden,false);
-  assert.equal(observations(),1);
+  assert.match(elements.nav.innerHTML,/Textstellen/);
+  checkDownloads();
  }
 });

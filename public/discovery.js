@@ -16,13 +16,16 @@ function navigation(){
     .sort(([a,[al]],[b,[bl]])=>a==='bericht'?-1:b==='bericht'?1:a==='korpus'?1:b==='korpus'?-1:al.localeCompare(bl,'de'))
     .map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
 }
-async function checkPassages(){
+async function loadPassageIndex(){
+  let file=null;
   try{
-    const result=await fetch('data/passages.json',{method:'HEAD',cache:'no-cache'});
-    showPassages=result.ok&&!result.headers.get('content-type')?.includes('text/html');
-  }catch{showPassages=false}
+    const result=await fetch('data/passages.json',{cache:'no-cache'});
+    // Für Archive vollständig laden, aber erst in der Textstellenansicht parsen.
+    if(result.ok&&!result.headers.get('content-type')?.includes('text/html'))file=await result.blob();
+  }catch{file=null}
+  showPassages=!!file;
   if(state)navigation();
-  return showPassages;
+  return file;
 }
 const pages = {
   personen:['Personen und Gerichte','Personen und Gerichte','Erkunde Vorlageherkunft, Spruchkörper, Berichterstatter und Generalanwälte sowie ihre amtlichen Rechtsgebiete.'],
@@ -512,7 +515,7 @@ async function load(){
     console.error(error);
   }
 }
-let passageAvailable=checkPassages();
+let passageIndex=loadPassageIndex();
 window.addEventListener('hashchange',render);
 load();
 

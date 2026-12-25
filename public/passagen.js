@@ -297,8 +297,10 @@ const renderPassages=(()=>{
     const host=$('passagen');
     host.innerHTML='<p role="status">Textstellen werden geladen …</p>';
     try{
-      if(!await passageAvailable)throw new Error('pending');
-      const data=await json('data/passages.json');
+      const file=await passageIndex;
+      if(!file)throw new Error('pending');
+      if(generation!==active||host.hidden)return;
+      const data=JSON.parse(await file.text());
       if(data.sample&&!['localhost','127.0.0.1','[::1]'].includes(location.hostname))throw new Error('pending');
       if(generation!==active||host.hidden)return;
       if(!/^[a-zA-Z0-9_.-]+$/.test(data.version)||!data.documents?.length) throw new Error('Keine Daten');
@@ -306,7 +308,7 @@ const renderPassages=(()=>{
     }catch(error){
       if(generation!==active||host.hidden)return;
       host.innerHTML='<p role="status">Die Vollanalyse der Textstellen wird noch vorbereitet. Die anderen Bereiche bleiben verfügbar.</p><button>Erneut versuchen</button>';
-      host.querySelector('button').onclick=()=>{passageAvailable=checkPassages();renderPassages(params)};
+      host.querySelector('button').onclick=()=>{passageIndex=loadPassageIndex();renderPassages(params)};
       if(error.message!=='pending') console.error(error);
     }
   };
