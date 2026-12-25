@@ -28,7 +28,7 @@ test('persons bootstraps without legacy data, navigation sorts and clears role f
  const fs=require('node:fs'),vm=require('node:vm'),elements=new Map(),rendered=[];
  const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,innerHTML:'',textContent:''});return elements.get(id);};
  const location={hash:'#page=personen&nCourt=EuGH&nGroup=rapporteurs&nActor=r'};
- const context=vm.createContext({Persons,Participation:require('../public/beteiligung.js'),URLSearchParams,location,
+ const context=vm.createContext({Persons,Participation:require('../public/beteiligung.js'),loadParticipationData:async()=>null,URLSearchParams,location,
  document:{getElementById:element,title:''},history:{replaceState:(_a,_b,url)=>location.hash=url},window:{addEventListener:()=>{}},console:{error:()=>{}},fetch:async()=>{throw Error('unavailable');},renderPersons:state=>rendered.push({...state})});
  vm.runInContext(fs.readFileSync(require.resolve('../public/discovery.js'),'utf8'),context);
  await new Promise(resolve=>setImmediate(resolve));

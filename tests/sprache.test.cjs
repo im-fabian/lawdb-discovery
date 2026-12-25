@@ -28,7 +28,7 @@ async function explorer(legacy=false,kind='break'){
   const location={hash:'#page=sprache'};
   const context={document:{getElementById},URLSearchParams,location,console,
     history:{replaceState(a,b,hash){location.hash=hash}},
-    window:{addEventListener(){}},Persons:{keys:[]},Participation:{keys:[]},
+    window:{addEventListener(){}},Persons:{keys:[]},Participation:{keys:[]},loadParticipationData:async()=>null,
     fetch:async url=>({ok:url.includes('latest'),json:async()=>data})};
   vm.runInNewContext(source,context);
   await new Promise(resolve=>setImmediate(resolve));

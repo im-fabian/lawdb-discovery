@@ -487,6 +487,8 @@ async function getLatest(){
   return response.json();
 }
 async function load(){
+  // Auch bei einem Archivabruf ohne URL-Fragment die Beteiligungsdaten erfassen.
+  loadParticipationData();
   $('content').hidden=true;
   $('status').hidden=false;
   $('status').textContent='Daten werden geladen …';

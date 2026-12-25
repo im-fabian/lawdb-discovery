@@ -145,6 +145,22 @@ function buildMethodModalHtml(data,escape){
   '</div></dialog>';
  return btn+modal;
 }
+function loadParticipationData(){
+ return participationPromise??=fetch('data/observations.json',{cache:'no-cache'})
+  .then(response=>{
+   if(!response.ok)throw Error(response.status);
+   return response.json();
+  })
+  .then(data=>{
+   if(data.schema!==1)throw Error('Unbekanntes Datenformat');
+   participationData=data;
+   return data;
+  })
+  .catch(()=>{
+   participationPromise=null;
+   return null;
+  });
+}
 async function renderParticipation(state,change){
  const host=document.getElementById('beteiligung'), token=++participationRender;
  const escape=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -152,9 +168,9 @@ async function renderParticipation(state,change){
  const rate=Participation.formatRate;
  if(!participationData){
   host.innerHTML='<p role="status">Beteiligungen werden geladen …</p>';
-  try{participationPromise??=fetch('data/observations.json',{cache:'no-cache'}).then(r=>{if(!r.ok)throw Error(r.status);return r.json();});participationData=await participationPromise;if(participationData.schema!==1)throw Error('Unbekanntes Datenformat');}
-  catch{participationPromise=null;host.innerHTML='<p role="alert">Beteiligungsdaten sind derzeit nicht verfügbar.</p>';return;}
+  const loaded=await loadParticipationData();
   if(token!==participationRender)return;
+  if(!loaded){host.innerHTML='<p role="alert">Beteiligungsdaten sind derzeit nicht verfügbar.</p>';return;}
  }
  const data=participationData,m=Participation.model(data,state),subjects=new Map(data.subjects.map(s=>[s.code,s.label]));
  const view=['ranking','actors','subjects','origins'].includes(state.bView)?state.bView:'ranking';

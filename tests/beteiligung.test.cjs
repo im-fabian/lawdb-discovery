@@ -12,7 +12,7 @@ test('participation bootstraps despite legacy fetch failure and navigation clear
  const elements=new Map(),rendered=[],requests=[];
  const element=id=>{if(!elements.has(id))elements.set(id,{hidden:false,innerHTML:'',textContent:''});return elements.get(id);};
  const location={hash:'#page=beteiligung&bActor=DE&bScope=all&bSort=rate'};
- const context=vm.createContext({Participation:P,Persons:require('../public/personen.js'),URLSearchParams,location,
+ const context=vm.createContext({Participation:P,loadParticipationData:async()=>null,Persons:require('../public/personen.js'),URLSearchParams,location,
   document:{getElementById:element,title:''},
   history:{replaceState:(_a,_b,url)=>{location.hash=url;}},
   window:{addEventListener:()=>{}},console:{error:()=>{}},
@@ -69,4 +69,29 @@ test('distribution counts procedures by number of active participants and fills 
  assert.deepEqual(P.model(d2,{bKind:'governments'}).distribution,[{participants:1,count:2},{participants:2,count:1}]);
  assert.deepEqual(P.model(d2,{bKind:'governments',bScope:'all'}).distribution,[{participants:1,count:1},{participants:2,count:0},{participants:3,count:2}]);
  assert.deepEqual(P.model(d2,{bKind:'institutions'}).distribution,[{participants:1,count:3}]);
+});
+test('startup fetches both datasets in parallel and shares pending participation requests',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const ranking='#bView=ranking&bCourt=EuGH&bKind=governments&bReferral=with_origin&page=beteiligung';
+ for(const hash of ['',ranking]){
+  const location={hash},requests=[],elements={};
+  const context=vm.createContext({URLSearchParams,location,Persons:{keys:[]},DecompressionStream,
+   document:{getElementById:id=>elements[id]??={}},
+   window:{addEventListener(){}},
+   // Keep responses pending to ensure neither fetch waits for the other.
+   fetch:url=>{requests.push(url);return new Promise(()=>{});}
+  });
+  for(const file of ['beteiligung','discovery']){
+   vm.runInContext(fs.readFileSync(require.resolve('../public/'+file+'.js'),'utf8'),context);
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(requests.includes('data/latest.json.gz'));
+  const observations=()=>requests.filter(url=>url==='data/observations.json').length;
+  assert.equal(observations(),1);
+  location.hash=ranking;
+  vm.runInContext('render()',context);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(elements.beteiligung.hidden,false);
+  assert.equal(observations(),1);
+ }
 });
