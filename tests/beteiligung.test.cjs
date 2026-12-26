@@ -112,3 +112,29 @@ test('startup fetches all three datasets in parallel and reuses requests during 
   checkDownloads();
  }
 });
+test('archive replay exposes participation functions across script blocks and renders the ranking',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm');
+ const elements={};
+ const element=id=>elements[id]??={querySelector:element,querySelectorAll:()=>[],addEventListener(){}};
+ const dataset={schema:1,actors,subjects:[],documents:[{...doc(1,'2019-01-01',['DE']),case_number:'C-123/19'}]};
+ const context=vm.createContext({
+  URLSearchParams,Persons:{keys:[]},addEventListener(){},document:{getElementById:element},
+  location:{hash:'#bView=ranking&bCourt=EuGH&bKind=governments&bReferral=with_origin&page=beteiligung'},
+  fetch:async url=>url==='data/observations.json'?{ok:true,json:async()=>dataset}:{ok:false}
+ });
+ vm.runInContext('globalThis.self=globalThis.window=globalThis',context);
+ // Perma wraps scripts in blocks and publishes top-level const/let bindings on self.
+ // Regular functions escape sloppy blocks, but async function declarations do not.
+ const replay=file=>{
+  const source=fs.readFileSync(require.resolve('../public/'+file+'.js'),'utf8');
+  const publish=Array.from(source.matchAll(/^(?:const|let) (\w+)/gm),([,name])=>'self.'+name+'='+name+';');
+  vm.runInContext('{\n'+source+'\n'+publish.join('\n')+'\n}',context,{filename:file+'.js'});
+ };
+ replay('beteiligung');
+ assert.equal(typeof context.renderParticipation,'function');
+ assert.equal(typeof context.loadParticipationData,'function');
+ replay('discovery');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(elements.beteiligung.hidden,false);
+ assert.match(elements['#bResults'].innerHTML,/<td>C-123\/19<\/td>/);
+});

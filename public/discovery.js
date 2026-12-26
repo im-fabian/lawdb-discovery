@@ -16,7 +16,8 @@ function navigation(){
     .sort(([a,[al]],[b,[bl]])=>a==='bericht'?-1:b==='bericht'?1:a==='korpus'?1:b==='korpus'?-1:al.localeCompare(bl,'de'))
     .map(([k,[label]])=>'<a href="'+esc(path({page:k,topic:'',key:'',q:'',subject:''}))+'" '+(k===state.page?'aria-current="page"':'')+'>'+label+'</a>').join('');
 }
-async function loadPassageIndex(){
+// Perma.cc übernimmt skriptübergreifende async-Funktionen als const ins Replay.
+const loadPassageIndex = async () => {
   let file=null;
   try{
     const result=await fetch('data/passages.json',{cache:'no-cache'});
@@ -26,7 +27,7 @@ async function loadPassageIndex(){
   showPassages=!!file;
   if(state)navigation();
   return file;
-}
+};
 const pages = {
   personen:['Personen und Gerichte','Personen und Gerichte','Erkunde Vorlageherkunft, Spruchkörper, Berichterstatter und Generalanwälte sowie ihre amtlichen Rechtsgebiete.'],
   beteiligung:['Beteiligungen','Regierungen und Institutionen vor Gericht','Erkunde ausdrücklich belegte Erklärungen in Urteilen: nach Regierung, Rechtsgebiet und Herkunft der Vorlage.'],

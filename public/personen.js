@@ -93,7 +93,8 @@ function buildPersonsMethodModalHtml(data,escape){
   '</div></dialog>';
  return btn+modal;
 }
-async function renderPersons(state,change){
+// Perma.cc übernimmt skriptübergreifende async-Funktionen als const ins Replay.
+const renderPersons = async (state,change) => {
  const host=document.getElementById('personen'),token=++personsToken;
  personsObserver?.disconnect();
  if(!personsData){
@@ -214,4 +215,4 @@ async function renderPersons(state,change){
  host.querySelector('#nSubjectPeople').innerHTML='<p>'+esc(reverseSubject?.label||'Kein Rechtsgebiet vorhanden')+' · '+num(reverse.total)+' Urteile, davon '+num(reverse.covered)+' mit Angabe zur Rolle „'+roleNames[reverseGroup]+'“. '+num(reverse.missing)+' ohne Rollenangabe.</p><p class="note">Der Anteil bezieht sich auf die '+num(reverse.covered)+' Urteile dieses Rechtsgebiets mit bekannter Rolle.</p>'+(reverse.rows.length?table([roleNames[reverseGroup],'Nationalität','Urteile','Anteil an Verfahren des Rechtsgebiets'],reverse.rows.map(r=>[r.label,r.nationality,num(r.count),pct(r.count,reverse.covered)])):'<p>Keine Zuordnungen für dieses Rechtsgebiet im gewählten Gericht und Zeitraum.</p>');
  host.querySelectorAll('[data-csv]').forEach(b=>b.onclick=()=>{const url=URL.createObjectURL(new Blob([Persons.csv(csvRows[b.dataset.csv])],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='lawdb-personen-'+b.dataset.csv+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
  plots.forEach(p=>p());personsObserver=new ResizeObserver(()=>plots.forEach(p=>p()));host.querySelectorAll('.personGraph').forEach(g=>personsObserver.observe(g));
-}
+};

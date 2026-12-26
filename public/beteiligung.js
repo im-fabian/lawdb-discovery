@@ -161,7 +161,8 @@ function loadParticipationData(){
    return null;
   });
 }
-async function renderParticipation(state,change){
+// Perma.cc übernimmt skriptübergreifende async-Funktionen als const ins Replay.
+const renderParticipation = async (state,change) => {
  const host=document.getElementById('beteiligung'), token=++participationRender;
  const escape=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
  const n=x=>Number(x).toLocaleString('de-DE');
@@ -312,4 +313,4 @@ async function renderParticipation(state,change){
  host.querySelectorAll('[data-chart-item]').forEach(el=>el.onclick=()=>{const item=chartRows[+el.dataset.chartItem];if(view==='ranking')return showCountDrill(item.participants);if(view==='actors')return showActorDrill(item.actor);return showGroupDrill(item);});
  host.querySelectorAll('[data-row]').forEach(el=>el.onclick=()=>{const r=slice[+el.dataset.row];if(r.doc)return change({bDoc:String(r.doc.id)});if(r.actor)return showActorDrill(r.actor);return showGroupDrill(r);});
  if(state.bDoc){const doc=m.docs.find(d=>String(d.id)===state.bDoc);if(doc)evidence(doc);}
-}
+};
