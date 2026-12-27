@@ -195,6 +195,6 @@ $formToken = lawdb_form_token();
     <?php endif; ?>
   </section>
 </main>
-<footer class="wrap"><a href="https://lawdb.eu/">LawDB.eu ↗</a><span>Europäische Rechtsprechung · Explorative Textanalyse</span><div class="row"><a href="quelldatei.php">Zugriff auf Quelldatei</a><a href="https://lawdb.eu/impressum">Impressum</a><a href="https://lawdb.eu/datenschutz">Datenschutzerklärung</a></div></footer>
+<footer class="wrap"><a href="https://lawdb.eu/">LawDB.eu ↗</a><span>Europäische Rechtsprechung · Explorative Textanalyse</span><div class="row"><a href="quelldatei.php">Zugriff auf Quelldatei</a><a href="https://github.com/im-fabian/lawdb-discovery">GitHub ↗</a><a href="https://lawdb.eu/impressum">Impressum</a><a href="https://lawdb.eu/datenschutz">Datenschutzerklärung</a></div></footer>
 </body>
 </html>
