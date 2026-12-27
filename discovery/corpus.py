@@ -203,6 +203,8 @@ def thresholds(matrix,clusters):
         nearest=[]
         for i in range(0,len(x),256):
             sims=x[i:i+256] @ x.T
+            # Spalten beziehen sich auf das ganze Thema. Ab Spalte i liegt jeder
+            # Block sich selbst gegenüber und darf nicht als nächster Nachbar zählen.
             np.fill_diagonal(sims[:,i:],-1)
             nearest.extend(sims.max(axis=1))
         result[k]=np.quantile(nearest,.1)
@@ -215,6 +217,8 @@ def predict(rows,matrix,clusters,cutoffs):
     for scores in sims:
         ids=np.argpartition(scores,-5)[-5:]
         k,n=Counter(clusters[ids]).most_common(1)[0]
+        # Eine Mehrheit allein reicht nicht. Selbst unter fünf weit entfernten
+        # Beispielen kann ein Thema gewinnen. Deshalb prüfen wir den besten Treffer dieser Gruppe.
         if n<3 or k<0 or max(scores[j] for j in ids if clusters[j]==k)<cutoffs[k]:
             k=-1
         outputs.append(int(k))

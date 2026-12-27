@@ -28,7 +28,7 @@ async function explorer(legacy=false,kind='break'){
   const location={hash:'#page=sprache'};
   const context={document:{getElementById},URLSearchParams,location,console,
     history:{replaceState(a,b,hash){location.hash=hash}},
-    window:{addEventListener(){}},Persons:{keys:[]},Participation:{keys:[]},loadParticipationData:async()=>null,
+    window:{addEventListener(){}},renderPassages(){},Persons:{keys:[]},Participation:{keys:[]},loadParticipationData:async()=>null,
     fetch:async url=>({ok:url.includes('latest'),json:async()=>data})};
   vm.runInNewContext(source,context);
   await new Promise(resolve=>setImmediate(resolve));
@@ -100,5 +100,24 @@ test('brueche shows the methodology button and opens the structural-break docume
   el.phraseClose.onclick();
   assert.equal(el.phraseModal.open,false);
   go('#page=themen');
+  assert.equal(el.phraseInfo.hidden,false);
+});
+
+test('shared dialog follows the page when switching between judgments and passages',async()=>{
+  const {el,go}=await explorer();
+  go('#page=themen');
+  el.phraseOpen.onclick();
+  assert.equal(el.phraseModal.open,true);
+  assert.match(el.phraseBody.innerHTML,/CURIA/);
+  assert.match(el.phraseBody.innerHTML,/Karte/);
+  go('#page=passagen');
+  assert.equal(el.phraseModal.open,false);
+  assert.equal(el.phraseInfo.hidden,false);
+  el.phraseOpen.onclick();
+  assert.equal(el.phraseModal.open,true);
+  assert.match(el.phraseBody.innerHTML,/vier Fundstellen in zwei Urteilen/);
+  assert.doesNotMatch(el.phraseBody.innerHTML,/Karte/);
+  go('#page=bericht');
+  assert.equal(el.phraseModal.open,false);
   assert.equal(el.phraseInfo.hidden,true);
 });

@@ -1,6 +1,8 @@
 # LawDB Discovery
 
-Eigenständiger, statischer Explorer für deutschsprachige Urteile des **EuGH** und **EuG**. Die Anwendung bezieht ihre Quelldaten ausschließlich lesend aus LawDB, führt alle Analysen in einem privaten Arbeitsverzeichnis durch und veröffentlicht ausschließlich abgeleitete, statische Dateien für den Webbrowser – ohne Datenbankzugang oder laufenden Python-Dienst im Webroot.
+LawDB Discovery macht deutschsprachige Urteile des **EuGH** und des **EuG** durchsuchbar und zeigt, wie sich Themen, Formulierungen und Verfahrensbeteiligungen im Zeitverlauf entwickeln. Die Analyse liest aus LawDB. Der Explorer lädt vorberechnete Dateien und benötigt weder einen eigenen Datenbankzugang noch einen laufenden Python-Dienst.
+
+**Themen oder Textstellen?** Wenn du wissen möchtest, wie häufig ein Thema in Urteilen vorkommt, öffne **Themen** über `#page=themen`. Wenn du nachlesen möchtest, wo innerhalb eines Urteils eine bestimmte Frage auftaucht, wähle **Textstellen** (`#page=passagen`). Auf beiden Seiten erklärt „Wie werden diese Daten ermittelt?“ die Auswertung mit Beispielen.
 
 ## Inhaltsverzeichnis
 
@@ -29,7 +31,7 @@ Eigenständiger, statischer Explorer für deutschsprachige Urteile des **EuGH** 
 
 ## Überblick & Gesamtarchitektur
 
-LawDB Discovery trennt strikt zwischen dem **privaten Verarbeitungsbereich** (`~/www/.discovery`, überschreibbar über `DISCOVERY_HOME`) und dem **öffentlichen Webroot** (`public/`). Rohdaten, Urteilsvolltexte, Modellgewichte, Vektor-Datenbanken und Protokolle verlassen den privaten Bereich zu keinem Zeitpunkt.
+LawDB Discovery trennt strikt zwischen dem **privaten Verarbeitungsbereich** (`~/www/.discovery`, überschreibbar über `DISCOVERY_HOME`) und dem **öffentlichen Webroot** (`public/`). Modelle, Vektordatenbanken und Protokolle bleiben privat. Der Explorer lädt unter anderem Belegtexte und einzelne Urteilspassagen. Für den gesonderten Download von Korpus und Volltexten liegen die Exportdateien außerhalb des Webroots.
 
 ```mermaid
 flowchart LR
@@ -108,8 +110,8 @@ flowchart LR
 | `discovery/corpus.py` | Festplattengestützte SQLite-Pipeline für alle öffentlichen Textstellen (`prepare`, `embed`, `fit`, `assign`, `refine`, `publish`). |
 | `discovery/publish_passages.py` | Streamt die Textstellen in einen kompakten Index (`passages.json`) und versionierte Detail-Shards (`passages-<32hex>/`). |
 | `discovery/resources.py` | Liest CPU-Affinität und cgroup-v2-Limits (`cpuset.cpus.effective`, `cpu.max`, `memory.max`) zur Berechnung von Worker- und Thread-Zahlen. |
-| `public/` | Ausschließlich statische Assets (`index.html`, `discovery.{js,css}`, `jahre.js`, `passagen.{js,css}`, `personen.js`, `export-demo.html`) sowie `public/data/`. |
-| `tests/` | Python-Unit-Tests (`python -m unittest discover`) sowie Node.js-Tests (`tests/chart-export.test.cjs`, `tests/personen.test.cjs`). |
+| `public/` | Statischer Explorer, generierte Daten in `data/` und PHP-Endpunkte für den Quelldatei-Download. |
+| `tests/` | Python-Tests für die Analyse und Node.js-Tests für die Oberfläche und Grafikexporte. |
 
 ### Persistentes Arbeitsverzeichnis (`~/www/.discovery`)
 
@@ -130,7 +132,7 @@ flowchart LR
 
 ## Voraussetzungen & Installation
 
-Das Zielsystem ist **Debian 12** mit **Python 3.11**, `pip`, `venv` und `flock`. Für die Frontend-Exporttests wird zusätzlich **Node.js** benötigt (ohne zusätzliche Pakete). Der Git-Checkout liegt unter `~/www/htdocs/git`; **ausschließlich `public/`** darf über den Webserver ausgeliefert werden.
+Das Zielsystem ist **Debian 12** mit **Python 3.11**, `pip`, `venv` und `flock`. Für die Frontend-Exporttests wird zusätzlich **Node.js** benötigt (ohne zusätzliche Pakete). Der Git-Checkout liegt unter `~/htdocs/git`; **ausschließlich `public/`** darf über den Webserver ausgeliefert werden.
 
 ### Schritt-für-Schritt-Einrichtung
 
@@ -146,7 +148,7 @@ chmod 600 ~/www/.discovery/.env
 
 # 3. Unit-Tests ausführen
 ~/www/.discovery/venv/bin/python -m unittest discover
-node --test tests/chart-export.test.cjs
+node --test tests/*.test.cjs
 
 # 4. Ersten Monatslauf starten
 scripts/monthly.sh
@@ -205,9 +207,10 @@ flowchart TD
     G --> I["discovery.build<br/>N-Gramme, Zeitreihen, Signale, Belege"]
     H --> I
     I --> J["Atomare Veröffentlichung:<br/>latest.json.gz & latest.json"]
-    J --> K["Scratch-Ordner löschen (Trap)"]
-    K --> L{"--scheduled gesetzt?"}
-    L -- Ja --> M["Lock freigeben &<br/>scripts/passages.sh starten<br/>(sowie observations.sh / personen.sh)"]
+    J --> K["Korpus für Downloads hinterlegen"]
+    K --> P["Lock freigeben, personen.sh und observations.sh ausführen"]
+    P --> L{"--scheduled gesetzt?"}
+    L -- Ja --> M["scripts/passages.sh starten"]
     L -- Nein --> N["Fertig (logs/latest.log)"]
 ```
 
@@ -229,7 +232,7 @@ DISCOVERY_PUBLIC="$HOME/www/.discovery/preview" scripts/monthly.sh
 Die Prüfung `$(TZ=Europe/Berlin date +%H) != 03` im Skript berücksichtigt Winter- und Sommerzeit automatisch und überspringt jeweils die andere Stunde.
 
 ```cron
-0 1,2 5 * * $HOME/www/htdocs/git/scripts/monthly.sh --scheduled
+0 1,2 5 * * $HOME/htdocs/git/scripts/monthly.sh --scheduled
 ```
 
 **Garantien:**
@@ -348,7 +351,7 @@ Die Vorschau liegt unter `/export-demo.html`. Sie verwendet veröffentlichte Dat
 
 ```sh
 # Exporttests (Node.js, keine zusätzlichen Pakete erforderlich)
-node --test tests/chart-export.test.cjs
+node --test tests/*.test.cjs
 ```
 
 ---
@@ -470,7 +473,9 @@ BH bestimmt die Anzeige, BY dient als strengere Sensitivitätsanalyse. Die Rangb
 
 ## Web-Frontend (`public/`)
 
-Die statische Oberfläche (`public/index.html`) benötigt kein Backend. `latest.json.gz` wird im Browser direkt per `DecompressionStream` entpackt (mit Fallback auf `latest.json`).
+Der Server übernimmt das Repository automatisch nach `~/htdocs/git`. Der Webroot ist `~/htdocs/git/public`. Die generierten Daten unter `public/data/` sind von Git ausgeschlossen. Änderungen an Hilfetexten brauchen keinen neuen Analyselauf.
+
+Die Oberfläche (`public/index.html`) arbeitet mit statischen Dateien. `latest.json.gz` wird im Browser direkt per `DecompressionStream` entpackt (mit Fallback auf `latest.json`).
 
 | Tab | Funktion |
 | --- | --- |
@@ -486,7 +491,21 @@ Die statische Oberfläche (`public/index.html`) benötigt kein Backend. `latest.
 
 ---
 
+### Zählweise und Hilfetexte
+
+- **Themen** – Eine Zeitreihe zählt jedes Urteil je Thema einmal. Die Bezugsgröße sind Urteile mit auswertbarem Text. Bei Rechtsgebietsreihen zählen dagegen Urteile mit mindestens einer Rechtsgebietsangabe als Grundlage. Die Karte zeigt je Urteil nur die erste Themenzuordnung. Deshalb kann ein zweites Thema in der Reihe erscheinen und auf der Karte fehlen.
+- **Textstellen** – Vier passende Abschnitte in zwei Urteilen ergeben vier Fundstellen und zwei Treffer für die Jahresgrafik. Gericht und Rechtsgebiet begrenzen die Vergleichsgruppe auf untersuchte Urteile mit Textstellen. Die Themenbreite bezieht sich auf die gesamte Ausgabe. Die Suche prüft Metadaten und Bezeichnungen, keine Volltexte.
+- **Pflege** – In `public/discovery.js` ordnet `pageMethods` den Seiten ihre Hilfetexte zu. Bei Änderungen an `topics.py` oder `build.py` die Erklärung in `topicsMethod()` prüfen. Bei Änderungen an Segmentierung, Zuordnung, prozessualen Hinweisen oder Filtern `passagesMethod()` mit `segments.py`, `corpus.py`, `issues.py` und `public/passagen.js` abgleichen.
+
+### Quelldateien
+
+Der separate Download über `public/quelldatei.php` und `public/download.php` benötigt PHP und die Mailkonfiguration (Vorlage `.env.mail.example`). Die Analyse legt die Dateien standardmäßig unter `$DISCOVERY_HOME/exports` ab. Bei einem abweichenden Verzeichnis `DISCOVERY_EXPORTS_DIR` für die Skripte und PHP auf denselben privaten Pfad setzen.
+
 ## Wartung, Tests & Fehlerbehebung
+
+### Änderungen an JavaScript und CSS
+
+Nach einer Änderung `python3 scripts/version-assets.py` ausführen und die aktualisierte `public/index.html` zusammen mit den geänderten Dateien committen. Die Versionsangaben in den URLs ergeben sich aus dem Dateiinhalt. Mit `python3 scripts/version-assets.py --check` lässt sich der Stand ohne Änderungen prüfen.
 
 ### Tests ausführen
 
@@ -495,8 +514,7 @@ Die statische Oberfläche (`public/index.html`) benötigt kein Backend. `latest.
 ~/www/.discovery/venv/bin/python -m unittest discover
 
 # Frontend-/Exporttests (Node.js)
-node --test tests/chart-export.test.cjs
-node --test tests/personen.test.cjs
+node --test tests/*.test.cjs
 ```
 
 ### Häufige Situationen

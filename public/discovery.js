@@ -33,7 +33,7 @@ const pages = {
   beteiligung:['Beteiligungen','Regierungen und Institutionen vor Gericht','Erkunde ausdrücklich belegte Erklärungen in Urteilen: nach Regierung, Rechtsgebiet und Herkunft der Vorlage.'],
   bericht:['Überblick','Was verändert sich in Europas Rechtsprechung?','Die aktuelle Auswertung zeigt frühe Signale und historische Strukturbrüche. Die neuesten Zeitpunkte stehen oben. Ein statistischer Befund allein belegt keinen juristischen Kurswechsel.'],
   themen:['Themen','Themen und Rechtsgebiete','Erkunde automatisch gefundene Themen und die von CURIA vergebenen Rechtsgebiete. Ein Urteil kann mehreren Rechtsgebieten zugeordnet sein.'],
-  passagen:['Textstellen','Themen in einzelnen Textstellen','Erkunde die Argumentation innerhalb der Urteile. Hier erhält jede analysierte Textstelle eine eigene Zuordnung. Der Bereich „Themen“ zeigt die Einordnung ganzer Urteile.'],
+  passagen:['Textstellen','Themen in einzelnen Textstellen','Erkunde die Argumentation innerhalb der Urteile. Jede Textstelle wird einzeln untersucht. Der Bereich „Themen“ zeigt die Einordnung ganzer Urteile.'],
   brueche:['Strukturbrüche','Wendepunkte im Zeitverlauf','Vergleiche Zeiträume vor und nach einem statistischen Bruch. Auch Änderungen des Fallmixes oder der Übersetzungspraxis können eine Verschiebung erklären.'],
   sprache:['Sprache','Welche Formulierungen finden sich in den Urteilen?','Verfolge, in wie vielen Urteilen eine Wortfolge vorkommt. Mehrfache Nennungen im selben Urteil zählen einmal.'],
   jahre:['Jahresvergleich','Entwicklung nach Jahren','Vergleiche die Zahl der Urteile von EuGH und EuG insgesamt, nach Rechtsgebiet oder nach automatisch erkanntem Thema.'],
@@ -197,8 +197,54 @@ WORD          = [^\W\d_]+              (Belegposition in build.py, ss ↔ ß)`) 
       '<li>Bei Änderungen an <code>discovery/signals.py</code>, <code>discovery/build.py</code>, <code>discovery/export.py</code>, <code>discovery/phrases.py</code>, <code>discovery/phrase_source.py</code> oder <code>discovery/topics.py</code> muss diese Dokumentation synchron angepasst werden.</li>'+ 
     '</ul>';
 }
+function topicsMethod(){
+  // Ältere Exporte können die Modellangabe auslassen. Dann nur gemeinsame Merkmale erklären.
+  const model=db.model||'';
+  const assignment=model.includes('NMF')
+    ? 'Das Programm sucht Wörter, die oft zusammen vorkommen und für eine Gruppe besonders typisch sind. Es vergibt bis zu zwei Themen je Urteil, wenn auch das zweite gut passt.'
+    : model.includes('E5')
+    ? 'Das Programm vergleicht die Bedeutung von Textausschnitten mit den typischen Inhalten jeder Gruppe. Es wählt das ähnlichste Thema aus.'
+    : 'Das Programm vergleicht die verfügbaren Texte und fasst ähnliche Inhalte zu Themen zusammen.';
+  return `
+    <p class="bModalLead">Hier zählt das <strong>Urteil</strong>. Steht etwa in fünf Absätzen etwas über Fluggastrechte, zählt das Urteil für dieses Thema höchstens einmal. Unter „Textstellen“ kannst du die einzelnen Abschnitte untersuchen.</p>
+    <h3>Wer legt die Kategorien fest?</h3>
+    <p><strong>Rechtsgebiete</strong> übernimmt LawDB aus den Angaben der EU-Gerichte bei CURIA. Ein Urteil kann zu mehreren Rechtsgebieten gehören.</p>
+    <p><strong>Themen</strong> ermittelt LawDB automatisch aus den verfügbaren deutschen Urteilstexten, möglichst aus den Entscheidungsgründen. ${assignment} Typische Wörter bilden den Namen der Gruppe. Auch ähnliche Formulierungen in ganz unterschiedlichen Fällen können zu einer gemeinsamen Zuordnung führen.</p>
+    <h3>Wie lese ich die Prozentwerte?</h3>
+    <p>Für ein Thema zählen wir, wie viele Urteile des Gerichts im jeweiligen Zeitraum zum Thema gehören. Wir teilen diese Zahl durch die Zahl der Urteile mit auswertbarem Text. Wenn du ein Rechtsgebiet auswählst, zählen nur Urteile aus diesem Gebiet.</p>
+    <p>Bei einer Reihe zu einem Rechtsgebiet bilden alle Urteile mit mindestens einer Rechtsgebietsangabe die Grundlage. Von beispielsweise 100 Urteilen haben 80 eine solche Angabe. Gehören 20 zum Verkehrsrecht, zeigt die Grafik 20 von 80, also <strong>25 %</strong>. Wegen Mehrfachzuordnungen können sich die Anteile auf über 100 % summieren.</p>
+    <h3>Was bedeutet die Nähe auf der Karte?</h3>
+    <p>Jeder Punkt steht für ein Urteil. Die Karte verdichtet viele Textmerkmale auf zwei Richtungen. Nahe Punkte können auf ähnliche Texte hindeuten, auch wenn die Gerichte unterschiedlich entschieden haben. Durch die Vereinfachung können Abstände täuschen.</p>
+    <p>Die Karte zeigt pro Urteil nur das erste zugeordnete Thema. In den Zeitreihen zählen alle Zuordnungen. Der Filter „Thema auf der Karte“ verändert nur die Karte.</p>
+    <details><summary>Welche Reihen werden angezeigt?</summary><p>Ein Thema erscheint ab fünf Treffern. Für einzelne Rechtsgebiete mit mindestens 150 Urteilen zeigen wir bis zu acht der häufigsten Themen. Ein fehlender Eintrag kann also auch ein seltenes Thema sein.</p>
+    ${model?'<p>Verwendetes Modell: '+esc(model)+'</p>':''}</details>`;
+}
+
+function passagesMethod(){
+  // Die Textstellen haben einen eigenen Datenstand und sind auch ohne latest.json nutzbar.
+  return `
+    <p class="bModalLead">Ein Urteil kann mehrere Fragen behandeln. Geht es etwa zuerst darum, ob eine Klage zulässig ist, und später um eine Entschädigung, kannst du beide Abschnitte getrennt finden.</p>
+    <h3>Wie entsteht eine Textstelle?</h3>
+    <p>LawDB teilt die deutschen Urteilstexte anhand von Überschriften, Randnummern und Absätzen in Abschnitte von meist 150 bis 400 Wörtern. Ein Abschnitt kann mehrere Randnummern umfassen. Erkannte Kostenabschnitte und der abschließende Entscheidungssatz (Tenor) bleiben bei der Themenbildung außen vor. Die Zuordnung von Überschriften und Randnummern kann fehlerhaft sein.</p>
+    <h3>Wie bekommt ein Abschnitt sein Thema?</h3>
+    <p>Ein Programm vergleicht den Inhalt von bis zu 16.000 unterschiedlichen Textstellen und gruppiert ähnliche Stellen. Für eine weitere Stelle schaut es sich die fünf ähnlichsten Beispiele an. Mindestens drei müssen zum gleichen Thema gehören und mindestens eines davon muss der neuen Stelle ausreichend ähnlich sein. Sonst bleibt sie „Ohne Zuordnung“.</p>
+    <p>Innerhalb großer Themen bilden Abschnitte mit ähnlicher Wortwahl aus mindestens drei Urteilen ein Unterthema. Die „Themenbreite“ zeigt, in wie vielen verschiedenen Urteilen der gesamten Auswertung ein Thema vorkommt. Themen und Nummern können sich bei einer neuen Auswertung ändern.</p>
+    <h3>Warum gibt es mehr Fundstellen als Urteile?</h3>
+    <p>Angenommen, in einem Jahr passen zwei von 100 untersuchten Urteilen zu deiner Suche. Das erste enthält drei passende Abschnitte, das zweite einen. Das ergibt <strong>vier Fundstellen in zwei Urteilen</strong>. Die Jahresgrafik zeigt deshalb <strong>2 %</strong>. Gericht und Rechtsgebiet bestimmen, welche Urteile mit Textstellen als Vergleichsgruppe zählen.</p>
+    <h3>Was findet die Suche?</h3>
+    <p>Das Suchfeld prüft Angaben wie Aktenzeichen, Rechtsgebiet und Themenbezeichnung. Den Wortlaut der Abschnitte durchsucht es nicht.</p>
+    <p class="bModalNote">Der Filter „Prozessuale Frage“ beruht auf typischen Wendungen im Text oder in Überschriften. Auch wenn nur eine Partei die Zulässigkeit bestreitet, kann die Stelle als Treffer erscheinen. Prüfe im Original, wer sich äußert und was das Gericht entschieden hat.</p>`;
+}
+
+// Ein gemeinsamer Dialog für diese Seiten. Erst beim Öffnen den aktuellen Datenstand lesen.
+const pageMethods={
+  sprache:()=>phraseMethod()+signalDescription(),
+  brueche:breaksMethod,
+  themen:topicsMethod,
+  passagen:passagesMethod
+};
 $('phraseOpen').onclick=()=>{
-  $('phraseBody').innerHTML=state.page==='brueche'?breaksMethod():phraseMethod()+signalDescription();
+  $('phraseBody').innerHTML=pageMethods[state.page]();
   $('phraseModal').showModal();
   $('phraseBody').scrollTop=0;
 };
@@ -236,8 +282,10 @@ function method() {
 function render() {
   const filters=new URLSearchParams(location.hash.slice(1));
   const keys=[...Persons.keys,...participationKeys,...passageKeys,'page','key','q','scope','court','subject','topic','kind','direction','from','ykind','ylabel','ycourt','yfrom','yto','ylines','yscale'];
+  const previousPage=state?.page;
   state=Object.fromEntries(keys.filter(key=>filters.has(key)).map(key=>[key,filters.get(key)]));
   if(!Object.hasOwn(pages,state.page)) state.page='bericht';
+  if(previousPage!==state.page&&$('phraseModal').open)$('phraseModal').close();
   const [title,heading,description]=pages[state.page];
   document.title=title+' · LawDB Discovery';
   navigation();
@@ -257,9 +305,8 @@ function render() {
   const stamp=(passages||participation||persons)?'':('<span class="tag">Datenstand '+esc(db.asof)+'</span>');
   $('intro').innerHTML=stamp+'<h1>'+heading+'</h1><p>'+description+'</p>';
   const corpus=state.page==='korpus', annual=state.page==='jahre';
-  const language=state.page==='sprache', breaks=state.page==='brueche';
-  $('phraseInfo').hidden=!language&&!breaks;
-  if(!language&&!breaks&&$('phraseModal').open)$('phraseModal').close();
+  const language=state.page==='sprache';
+  $('phraseInfo').hidden=!Object.hasOwn(pageMethods,state.page);
   $('controls').hidden=$('grid').hidden=corpus||annual||passages||participation||persons;
   $('method').hidden=!corpus;
   $('jahre').hidden=!annual;

@@ -64,10 +64,6 @@ const renderPassages=(()=>{
     host.innerHTML='<div id="pStamp" class="'+(data.sample?'pSample':'tag')+'">'+
       (data.sample?'<strong>Stichprobe · '+courts(documents.length)+'</strong> · Die Zahlen beschreiben nur diese Auswahl. ':'')+
       'Datenstand '+esc(data.asof)+'</div>'+stale+
-      '<details class="note"><summary>Wie werden die Textstellen ausgewertet?</summary>'+
-      '<p>Deutsche Urteilspassagen werden anhand von Überschriften und Randnummern gegliedert. Die erkannten Randnummern können fehlerhaft sein. Kosten und Tenor bleiben bei erfolgreicher Erkennung außen vor.</p>'+
-      '<p>BERTopic lernt die Oberthemen anhand von bis zu 16.000 unterschiedlichen Textstellen mit E5-Vektoren. Für weitere Stellen müssen mindestens drei von fünf ähnlichen Beispielen dasselbe Thema haben und die Ähnlichkeit muss ausreichen. Unsichere Stellen bleiben ohne Thema.</p>'+
-      '<p>Innerhalb größerer Themen gruppieren wir ähnliche Wortverwendungen aus mindestens drei Urteilen. Regeln markieren prozessuale Begriffe auch in Zitaten und im Parteivortrag. Die Themen und ihre Nummern können sich mit jeder Ausgabe ändern.</p></details>'+
       '<div id="pFilter">'+select('pCourt','Gericht',options(['EuGH','EuG'],'Beide Gerichte'))+
       select('pSubject','Rechtsgebiet',options(allSubjects,'Alle Rechtsgebiete'))+
       select('pBreadth','Themenbreite',option('','Alle Themenbreiten')+option(3,'Ab 3 Urteilen')+option(2,'Genau 2 Urteile')+option(1,'Einzelfall'))+
@@ -127,10 +123,12 @@ const renderPassages=(()=>{
         const y=d.date.slice(0,4);
         if(!years.has(y))years.set(y,{all:0,docs:0,blocks:0});
         const row=years.get(y);
+        // Gericht und Rechtsgebiet legen den Nenner fest. Weitere Filter ändern nur die Treffer.
         row.all++;total++;
         const docMatch=!q||metadata.get(d).includes(q);
         const indexes=[];
         for(let i=0;i<d.blocks.length;i++){
+          // Im Index steht je Frage ein Bit. So genügt zum Filtern der Index ohne Detailtexte.
           const [a,b,c,m]=d.blocks[i];
           if(!wide(a)||(t&&String(a)!==t)||(s&&b!==s)||(k&&Number(k)!==c))continue;
           if(issue&&(issue==='any'?!m:!(m&(1<<Number(issue))))) continue;

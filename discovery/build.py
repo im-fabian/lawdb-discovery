@@ -186,6 +186,8 @@ def analyze(path, topics, asof, previous=None):
             identity.append(scope)
         key = blake2s(json.dumps(identity).encode(),digest_size=10).hexdigest()
         counts = Counter(documents[i]['q'] for i in ids)
+        # Das Frontend erwartet je Quartal [alle Urteile, Bezugsgröße, Treffer].
+        # Fehlende Gebietsdaten und fehlende Texte betreffen unterschiedliche Urteile.
         quarters = [[n, classified[court,j] if kind == SUBJECT else (denominator[j] if scope else avail), counts[j]]
                     for j,(n,avail) in enumerate(coverage[court,subject])]
         series.append(dict(key=key, court=court, subject=subject, type=kind,
