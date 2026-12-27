@@ -19,16 +19,25 @@ def _entries(doc, kinds, issues):
     public = {k: doc[k] for k in ("id", "court", "date", "case_number", "ecli", "url", "subjects")}
     blocks, details = [], []
     for block in doc["blocks"]:
+        # None bedeutet von der Analyse ausgenommen. Der Zahlenwert -1 bedeutet
+        # analysiert, aber ohne Thema. Diese Stellen bleiben suchbar und zählen mit.
         if block.get("topic") is None:
             continue
+        # Die Reihenfolge der ersten Nennung legt die Nummern für die gesamte
+        # Ausgabe fest. Der Index liefert die Wörterbücher nach dem letzten Urteil.
         kind = kinds.setdefault(block["kind"], len(kinds))
         hits = block.get("issue_evidence", {})
         mask = 0
         for label in block.get("issues", hits):
             bit = issues.setdefault(label, len(issues))
+            # JavaScript verarbeitet Bitoperationen als vorzeichenbehaftete
+            # 32-Bit-Werte. Für den Explorer bleiben die Bits 0 bis 30 verfügbar.
             if bit >= 31:
                 raise ValueError("Zu viele Kategorien für die Bitmaske des Explorers.")
             mask |= 1 << bit
+        # Vertrag mit public/passagen.js: Die Position im Blockarray verweist
+        # auf dieselbe Position im Detailarray. Beide Listen stets gemeinsam
+        # filtern, sonst erscheint beim Anklicken der falsche Beleg.
         blocks.append([int(block["topic"]), block.get("subtopic"), kind, mask,
                        block.get("rn_start"), block.get("rn_end")])
         details.append(dict(text=block["text"], heading=block.get("heading", ""),
@@ -54,6 +63,9 @@ def _stage(documents, meta, index, shards):
             key = doc["id"]
             if type(key) is not int or key <= previous:
                 raise ValueError("Nicht aufsteigende oder ungültige Entscheidungs-ID.")
+            # Der Browser berechnet den Dateinamen direkt aus der ID, z. B. 723 → 7.json.
+            # Durch die aufsteigende Reihenfolge kann kein bereits geschriebener
+            # ID-Bereich erneut beginnen. Lücken in den IDs sind zulässig.
             bucket = key // 100
             if current is not None and current != bucket:
                 _write_shard(shards, current, rows)
@@ -68,6 +80,8 @@ def _stage(documents, meta, index, shards):
         _write_shard(shards, current, rows)
         meta.update(kinds=list(kinds), issues=list(issues))
         out.write("],")
+        # Das äußere Objekt ist seit Beginn des Streams offen. Nur die öffnende
+        # Klammer der Metadaten auslassen, ihre schließende beendet den Index.
         out.write(_json(meta)[1:])
     index.chmod(0o644)
 
@@ -79,12 +93,16 @@ def _activate(folder, version, index, shards):
         fcntl.flock(fd, fcntl.LOCK_EX)
         target = folder / f"passages-{version}"
         shards.chmod(0o755)
+        # Erst die Detaildateien bereitstellen. Schlägt der Indexwechsel fehl,
+        # verweist der bisherige Index noch auf seine vollständige Version.
         shards.rename(target)
         try:
             index.replace(folder / "passages.json")
         except OSError:
             shutil.rmtree(target)
             raise
+        # Die Sperre umfasst auch das Aufräumen. Sonst könnte ein paralleler
+        # Lauf seine gerade aktivierte Version bereits wieder verlieren.
         for old in folder.iterdir():
             if (old != target and re.fullmatch(r"passages-[0-9a-f]{32}", old.name)
                     and not old.is_symlink() and old.is_dir()):
@@ -104,6 +122,8 @@ def publish(documents, topics, subtopics, folder, asof, sample=False):
     if not folder.exists():
         folder.mkdir(parents=True, exist_ok=True)
         folder.chmod(0o755)
+    # Die temporären Dateien liegen auf demselben Dateisystem wie das Ziel.
+    # So kann der fertige Index mit einem einzigen replace sichtbar werden.
     with TemporaryDirectory(dir=folder, prefix=".passages-") as tmp:
         index = Path(tmp) / "index.json"
         shards = Path(tmp) / "shards"

@@ -6,7 +6,7 @@ const fs=require('node:fs');
 const source=fs.readFileSync(require.resolve('../public/discovery.js'),'utf8');
 
 // Exercise normal startup, hash navigation and the actual click handlers.
-async function explorer(legacy=false,kind='break'){
+async function explorer(legacy=false,kind='break',model){
   const series=[];
   for(const court of ['EuGH','EuG']){
     for(const scope of legacy?[undefined]:['all','reasons']){
@@ -18,7 +18,7 @@ async function explorer(legacy=false,kind='break'){
         }]});
     }
   }
-  const data={series,asof:'2026-05-31',quarters:['2025 Q1','2025 Q2'],
+  const data={series,model,asof:'2026-05-31',quarters:['2025 Q1','2025 Q2'],
     phraseCatalog:legacy?undefined:{version:2,fullText:true}};
   const elements={};
   const getElementById=id=>elements[id]??={
@@ -120,4 +120,27 @@ test('shared dialog follows the page when switching between judgments and passag
   go('#page=bericht');
   assert.equal(el.phraseModal.open,false);
   assert.equal(el.phraseInfo.hidden,true);
+});
+
+test('topics identifies the active model and keeps export filters visible in both methods',async()=>{
+  for(const [model,description] of [
+    ['TF-IDF und NMF (v3)','bis zu zwei Themen'],
+    ['E5-Textausschnitte und BERTopic (v3)','höchstens ein Thema'],
+    [undefined,'in dieser Ausgabe nicht angegeben']
+  ]){
+    const {el,go}=await explorer(false,'break',model);
+    for(const page of ['themen','passagen']){
+      go('#page='+page);
+      el.phraseOpen.onclick();
+      const html=el.phraseBody.innerHTML;
+      for(const term of ['discovery/export.py','ARRET_REF','ARRET_EXT','full_text','--through'])
+        assert.ok(html.includes(term),term);
+      const expected=page==='themen'
+        ? [description,'keep_labels()','45 %','150 Urteile','discovery/build.py','discovery/signals.py']
+        : ['discovery/corpus.py','min_topic_size=12','10. Perzentil','discovery/refine.py','0,15','discovery/issues.py'];
+      for(const term of expected)assert.ok(html.includes(term),term);
+      assert.equal(html.match(/<details>/g).length,html.match(/<\/details>/g).length);
+      if(page==='passagen')assert.doesNotMatch(html,/Verwendetes Modell|keep_labels/);
+    }
+  }
 });

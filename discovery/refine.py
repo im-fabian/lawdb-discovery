@@ -22,6 +22,9 @@ januar maerz april juni august september oktober november dezember
 vorgelegten grundlage gruende klagegrund selbst folgenden eingegangen kanzlei angefuehrt""".split())
 
 
+# Gemeinsame Berechnung für den privaten Piloten (refine) und den öffentlichen
+# Vollauf (corpus.subdivide). Jede Zeile besteht aus Urteils-ID und Textblock.
+# Die Funktion liefert Kandidaten. Beide Aufrufer verlangen mindestens zwei.
 def split_topic(rows, common=frozenset()):
     """Fit on shared vocabulary only. Equal total weight per judgment."""
     if len(rows)<50 or len({key for key,_ in rows})<MIN_CASES:
@@ -29,6 +32,8 @@ def split_topic(rows, common=frozenset()):
     texts = [b['text'] for _,b in rows]
     spellings = vocabulary(texts)
     counts = Counter(key for key,_ in rows)
+    # Jedes Wort pro Urteil nur einmal zählen. Andernfalls könnten wiederholte
+    # Eigennamen aus einem einzigen langen Urteil die Auswahl dominieren.
     by_case = defaultdict(set)
     for key,b in rows:
         by_case[key].update(TOKEN.findall(fold(b['text'])))
@@ -39,10 +44,17 @@ def split_topic(rows, common=frozenset()):
     tfidf = TfidfVectorizer(preprocessor=fold,token_pattern=TOKEN.pattern,
                             vocabulary=shared,sublinear_tf=True)
     matrix = tfidf.fit_transform(texts)
+    # Bei zehn Blöcken desselben Urteils erhält jeder das Gewicht 0,1.
+    # Das gilt für K-Means und den Vergleichswert, nicht für die TF-IDF-Berechnung.
     weights = np.array([1/counts[key] for key,_ in rows])
+    # Etwa eine Gruppe je 30 Blöcke ansetzen. Die endgültige Zahl kann
+    # kleiner sein, weil die folgenden Prüfungen Gruppen verwerfen.
     k = min(18,max(2,round(len(rows)/30)))
     model = KMeans(n_clusters=k,random_state=42,n_init=12)
     model.fit(matrix,sample_weight=weights)
+    # TF-IDF normiert die Zeilen bereits. Nach Normierung der Zentren ergibt
+    # das Skalarprodukt die Kosinusähnlichkeit. Schwache Treffer behalten
+    # ihr Oberthema, bekommen aber kein Unterthema.
     scores = matrix @ normalize(model.cluster_centers_).T
     baseline = np.asarray(matrix.T @ weights).ravel()/weights.sum()
     for i in range(k):
@@ -50,11 +62,16 @@ def split_topic(rows, common=frozenset()):
         members = [rows[j] for j in np.flatnonzero(mask)]
         if len(members)<6 or len({key for key,_ in members})<MIN_CASES:
             continue
+        # Der Name soll die Gruppe von ihrem Oberthema unterscheiden. Dafür
+        # den gewichteten Durchschnitt des Oberthemas vom Gruppenzentrum abziehen.
         contrast = model.cluster_centers_[i]-baseline
         support = defaultdict(set)
         for key,block in members:
             for word in TOKEN.findall(fold(block['text'])):
                 support[word].add(key)
+        # Nur überdurchschnittliche Wörter aus mindestens zwei Gruppenurteilen
+        # berücksichtigen. Die Wurzel der Urteilszahl belohnt breitere Belege,
+        # ohne dass die Häufigkeit allein die Rangfolge bestimmt.
         rank = sorted((j for j,w in enumerate(shared)
                        if w not in FILLER and w not in common and contrast[j]>0 and len(support[w])>=2),
                       key=lambda j: -contrast[j]*np.sqrt(len(support[shared[j]])))
@@ -72,6 +89,8 @@ def refine(report):
             b.update(subtopic=None,issues=[],issue_evidence={})
             if b['topic'] is None:
                 continue
+            # Auch eine Passage ohne erkennbares Thema (-1) kann z. B. die
+            # Zulässigkeit ansprechen. Die Sprachregeln laufen daher vor dem Themenfilter.
             hits = evidence(b)
             b.update(issues=list(hits),issue_evidence=hits)
             issue_counts.update(hits.keys())
@@ -90,6 +109,8 @@ def refine(report):
         if len({key for key,_ in rows})>=MIN_CASES:
             eligible+=1
         parts = list(split_topic(rows, common))
+        # Eine einzelne verbleibende Gruppe wäre keine Unterteilung. Erst nach
+        # dieser Prüfung die Kennungen vergeben und in die Blöcke schreiben.
         if len(parts)<2:
             continue
         parents.add(topic)

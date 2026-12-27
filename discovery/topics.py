@@ -23,6 +23,9 @@ import tempfile
 import numpy as np
 import pyarrow.parquet as pq
 
+# Die Modellversion gehört zu den Dateinamen und zum E5-Cache. Bei geänderter
+# Merkmalsbildung oder Fensteraufteilung erhöhen, damit frühere Ergebnisse
+# nicht mit anders berechneten Vektoren kombiniert werden.
 VERSION = "v3"
 ENCODER = "intfloat/multilingual-e5-base"
 
@@ -32,6 +35,9 @@ def normalize(text):
     return text.replace("ß", "ss").replace("ẞ", "ss")
 
 
+# STOP greift bei der Wortauswahl für das Training bzw. die Benennung.
+# Die folgenden Listen prüfen dagegen fertige Themenbezeichnungen. Sie
+# ändern weder die gespeicherten Modellgewichte noch die Kartenpositionen.
 STOP = """aber alle aller allgemeinen also auch aufgrund bereits dass dabei dann daher
 dazu denen deren diese diesem diesen dieser dieses durch einem einen einer eines eigene
 gegen gemäss gericht gerichtshof haben hierzu ihrer ihre kann können müssen nicht nach
@@ -67,6 +73,8 @@ def keep_labels(labels):
         words = set(tokens)
         if any(_ARTIFACT.fullmatch(w) for w in words) or len(words & _HEADER) >= 2:
             continue
+        # Einzelne Vertragsbegriffe können das Sachthema treffen. Erst typische
+        # Kombinationen aus dem Urteilsrahmen rechtfertigen hier den Ausschluss.
         if len(words & _FORMAL) >= 2 and ("luxemburg" in words or words <= _FORMAL):
             continue
         if len(tokens) > 1 and sum(w in _GENERIC or len(w) < 3 or w.isdigit() for w in tokens) >= 2:
@@ -89,6 +97,8 @@ def sample(source):
     return set(sorted(keys, key=lambda k: hashlib.sha256(k.encode()).digest())[:5000])
 
 
+# Die Häufigkeitsgrenzen beziehen sich auf Urteile der Trainingsstichprobe.
+# In kleinen Beständen würden sie unter Umständen den Wortschatz leeren.
 def vectorizer(size):
     from sklearn.feature_extraction.text import TfidfVectorizer
     return TfidfVectorizer(stop_words=STOP, token_pattern=r"(?u)\b[^\W\d_]{4,}\b",
@@ -110,6 +120,9 @@ def project(ids, matrix):
     if min(matrix.shape) < 2 or not np.any(matrix != matrix[0]):
         return {}
     xy = PCA(n_components=2, random_state=42, svd_solver='randomized').fit_transform(matrix)
+    # Beide Achsen unabhängig auf den Bereich 0 bis 1 skalieren. Eine konstante
+    # Achse bleibt bei null. Koordinaten verschiedener Monate sind daher auch
+    # bei gleichem Themenmodell nicht unmittelbar vergleichbar.
     xy -= xy.min(axis=0)
     xy /= np.maximum(xy.max(axis=0), 1e-10)
     return {key: [round(float(x), 5), round(float(y), 5)] for key, (x,y) in zip(ids,xy)}
@@ -124,6 +137,8 @@ def nmf(source, folder, points=None):
     assignments = {}
     weights = {}
     with threadpool_limits(limits=1):
+        # Wortschatz, Faktoren und Namen gemeinsam einfrieren. Beim nächsten
+        # Monatslauf werden auch neu hinzugekommene Urteile im selben Raum bewertet.
         if not path.exists():
             keys = sample(source)
             if not keys:
@@ -151,6 +166,9 @@ def nmf(source, folder, points=None):
             for (key, _), row in zip(batch, vectors):
                 first = row.max()
                 if first > 0:
+                    # Für die Karte bleiben alle relativen Gewichte erhalten. Für die
+                    # Zeitreihen prüfen wir nur die beiden stärksten Kandidaten. Die Grenze
+                    # von 45 % bezieht sich auf das Maximum dieses Urteils, nicht auf die Summe.
                     weights[key] = row / first
                     assignments[key] = keep_labels(
                         labels[i] for i in row.argsort()[::-1][:2] if row[i] >= .45 * first)
@@ -161,6 +179,8 @@ def nmf(source, folder, points=None):
 
 def _windows(text):
     # Short excerpts distributed across the judgment, bounded for CPU inference.
+    # Die Menge entfernt gleiche Startpositionen. Ein kurzer Text wird
+    # deshalb nur einmal verarbeitet und nicht dreifach gewichtet.
     end = max(0, len(text) - 1100)
     return ["passage: " + text[i:i + 1100] for i in sorted({0, end // 2, end})]
 
@@ -174,6 +194,9 @@ def cache_embeddings(source, folder):
     db = sqlite3.connect(folder / "embeddings.sqlite")
     db.execute("CREATE TABLE IF NOT EXISTS vectors (digest BLOB PRIMARY KEY, vec BLOB)")
     db.execute("CREATE TABLE IF NOT EXISTS current (id TEXT PRIMARY KEY, digest BLOB)")
+    # current ordnet nur die IDs des neuen Exports zu. vectors bleibt bis
+    # zum Ende erhalten, damit auch eine neue ID mit unverändertem Text
+    # den vorhandenen Vektor wiederverwenden kann.
     db.execute("DELETE FROM current")
     for batch in batches(source):
         for key, text in batch:
@@ -214,6 +237,8 @@ def semantic(source, folder, points=None):
         keys = sample(source)
         if len(keys) < 20:
             raise ValueError("BERTopic requires at least 20 usable judgments.")
+        # Die ersten 4.000 Zeichen dienen BERTopic zur Benennung. Die Gruppierung
+        # nutzt die separat berechneten E5-Vektoren aus allen Textfenstern.
         rows = [(key, text[:4000]) for batch in batches(source) for key, text in batch if key in keys]
         matrix = np.stack([embeddings[k] for k, _ in rows])
         model = BERTopic(umap_model=UMAP(metric="cosine", random_state=42, n_jobs=1,
@@ -222,6 +247,9 @@ def semantic(source, folder, points=None):
                          min_topic_size=10)
         clusters, _ = model.fit_transform([t for _, t in rows], embeddings=matrix)
         centers, labels = [], []
+        # Ausreißer (-1) begründen kein eigenes Themenzentrum. Anschließend
+        # werden alle Urteile einschließlich dieser Trainingsausreißer erneut
+        # mit den gespeicherten Zentren verglichen.
         for cluster in sorted(set(clusters) - {-1}):
             center = matrix[np.asarray(clusters) == cluster].mean(axis=0)
             centers.append(center / max(np.linalg.norm(center), 1e-8))
@@ -232,6 +260,9 @@ def semantic(source, folder, points=None):
         atomic_model((centers, labels), path)
     if points is not None:
         points.update(project(embeddings,np.stack(list(embeddings.values()))))
+    # Zentren und Urteilsvektoren sind normiert. Das größte Skalarprodukt
+    # liefert die höchste Kosinusähnlichkeit. Anders als bei Textstellen gibt
+    # es hier keine Mindestähnlichkeit, der Namensfilter greift erst danach.
     return {key: keep_labels([labels[int((centers @ vector).argmax())]])
             for key, vector in embeddings.items()}
 

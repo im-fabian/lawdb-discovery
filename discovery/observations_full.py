@@ -80,18 +80,26 @@ def quality(ecli, raw, decision_date=None):
     return 'analysed', []
 
 def choose_holdout(rows, exclude, size=120):
+    # Die Prüfstichprobe ist vom veröffentlichten Bestand unabhängig. Bereits
+    # geprüfte IDs entfallen nur hier. Die ersten drei Ziffern des ISO-Datums
+    # gruppieren z. B. 2010 bis 2019 im selben Jahrzehnt.
     groups=defaultdict(list)
     for r in rows:
         if r['id'] not in exclude: groups[r['court'],r['date'][:3]].append(r)
     total=sum(map(len,groups.values()))
     if not total:return set()
     size=min(size,total)
+    # Zunächst proportional verteilen, mit mindestens einem Platz je Gruppe.
+    # Rundungsreste oder Überhänge durch einzelne Schritte zur Sollgröße ausgleichen.
+    # Bei sehr kleiner Stichprobe können dadurch ganze Gruppen entfallen.
     counts={k:min(len(v),max(1,int(size*len(v)/total))) for k,v in groups.items()}
     while sum(counts.values())!=size:
         step=1 if sum(counts.values())<size else -1
         options=[k for k in groups if 0<=counts[k]+step<=len(groups[k])]
         k=max(options,key=lambda k:(step*(size*len(groups[k])/total-counts[k]),k))
         counts[k]+=step
+    # Der feste Präfix macht die Auswahl bei gleichem Bestand reproduzierbar,
+    # auch wenn die Datenbank die Urteile in anderer Reihenfolge liefert.
     return {r['id'] for k,v in groups.items() for r in sorted(v,key=lambda r:sha256(('holdout-v1:'+str(r['id'])).encode()).digest())[:counts[k]]}
 
 def build(rows, metadata, output, through, holdout_ids=()):
@@ -106,13 +114,19 @@ def build(rows, metadata, output, through, holdout_ids=()):
         seen.add(key)
         raw=row.get('content_plain') or ''
         status,issues=quality(row['ecli'],raw,row['decision_date'])
+        # Auch verworfene Quellen bleiben für die Abdeckung im Index. Der Status
+        # unterscheidet sie von geprüften Urteilen ohne nachweisbare Beteiligung.
         result=extract(raw) if status=='analysed' else dict(actors=[],warnings=[],blocks=[])
         for actor in result['actors']:
             for evidence in actor['evidence']:
+                # Die Positionen beziehen sich auf den bereinigten Text. Am Rohtext
+                # würden etwa entfernte HTML-Tags die Ausschnitte verschieben.
                 if result['cleaned_text'][evidence['start']:evidence['end']]!=evidence['text']:
                     raise ValueError(f'Ungültige Belegposition: {key}')
         for actor in result['actors']:
             actors[actor['id']]={k:actor[k] for k in ['id','label','kind','country_code']}
+        # Ein gemeinsames Urteil kann mehrere Aktenzeichen, Rechtsgebiete und
+        # Vorlagestaaten haben. Die erste Nennung legt die Anzeigereihenfolge fest.
         cases=metadata.get(row['id'],[]); codes=[]; numbers=[]; countries=[]
         for c in cases:
             if c.get('number') and c['number'] not in numbers:numbers.append(c['number'])
@@ -132,6 +146,9 @@ def build(rows, metadata, output, through, holdout_ids=()):
         if row['id'] in holdout_ids:
             heldout.append(dict(doc,raw_text=raw,result=result))
         governments=[a for a in result['actors'] if a['kind']=='government']
+        # Für die private Kontrolle zwei Ranglisten parallel führen. Der Ausschluss
+        # von Drittstaaten kann die Reihenfolge ändern, daher reicht es nicht, die
+        # ersten 20 der Gesamtliste nachträglich zu filtern.
         if governments:
             source=dict(doc,raw_text=raw,result=result)
             n_eu=sum(ACCESSION.get(a['country_code'],'9999')<=doc['date'] and (a['country_code']!='GB' or doc['date']<'2020-02-01') for a in governments)
@@ -145,6 +162,9 @@ def build(rows, metadata, output, through, holdout_ids=()):
         a['eu_from']=ACCESSION.get(a['country_code']);a['eu_to']='2020-02-01' if a['country_code']=='GB' else None
     index=dict(schema=1,version=version,asof=str(through),extractor=VERSION,actors=sorted(actors.values(),key=lambda a:a['id']),subjects=[dict(code=k,label=v) for k,v in sorted(subjects.items())],documents=sorted(documents,key=lambda d:(d['date'],d['id'])),coverage={c:dict(v) for c,v in coverage.items()},method=dict(unit='Ein Urteil; verbundene Rechtssachen im gemeinsamen Urteil zählen einmal',language='de',absence='Kein Treffer bedeutet keine nachgewiesene Nichtbeteiligung',membership='Mitgliedschaft in Europäischen Gemeinschaften/EU zum Urteilsdatum; Austrittsdatum exklusiv',subject_rate='Nachgewiesene Beteiligungen / analysierte Urteile im gewählten Rechtsgebiet und Zeitraum; keine Schätzung tatsächlicher Teilnahme',referral='Nur bekannte Vorlagestaaten; fehlende Herkunft bleibt unbekannt'))
     dump(output/'observations.json',index)
+    # Beide Prüfdateien enthalten Rohtexte. publish darf deshalb niemals das
+    # gesamte Arbeitsverzeichnis kopieren. Überschneidungen der Ranglisten
+    # werden hier anhand der Entscheidungs-ID zusammengeführt.
     dump(output/'audit_top.json',dict(documents=list({item[1]:item[2] for item in top_all+top_eu}.values())))
     dump(output/'heldout.json',dict(method='Geschichtet nach Gericht/Jahrzehnt; SHA-256; ursprüngliche 300 ausgeschlossen',documents=heldout))
     return index
@@ -162,6 +182,8 @@ def fetch(output, through, exclude=()):
             cur.execute('SELECT p.decision_id,c.primary_case_number AS number,c.subject_matter_codes AS codes,c.subject_matter_labels AS labels,c.referring_country_code AS country FROM courts g JOIN court_decisions d ON d.court_id=g.id JOIN court_case_decision p ON p.decision_id=d.id JOIN court_cases c ON c.id=p.case_id'+FILTER+' ORDER BY d.id,p.sort_order,p.case_id',(JUDGMENTS,through))
             meta=defaultdict(list)
             for r in cur:meta[r['decision_id']].append(r)
+            # Erst jetzt die großen Volltexte mit dem ungepufferten Cursor lesen.
+            # build verbraucht ihn im selben Snapshot wie die Verfahrensmetadaten.
             cur.execute(TEXTS,(r'App\Models\DecisionExpression',JUDGMENTS,through))
             result=build(cur,meta,output,through,holdout)
         db.rollback()
@@ -176,6 +198,8 @@ def validate(stage):
         ids.add(d['id'])
         if d['detail']!=f'observations/{index["version"]}/{d["id"]}.json':raise ValueError('Unerwarteter Versionspfad')
         if d['status']!='analysed' and d['actors']:raise ValueError('Ungeprüfte Quelle mit Akteuren')
+        # Auch bei --from-stage müssen die aufgelösten Pfade im privaten
+        # Arbeitsverzeichnis liegen. Ein symbolischer Link könnte herausführen.
         p=(stage/d['detail']).resolve()
         if stage.resolve() not in p.parents:raise ValueError('Ungültiger Detailpfad')
         detail=json.loads(p.read_text())
@@ -191,6 +215,8 @@ def publish(stage, public):
     if target.exists():raise ValueError('Version bereits vorhanden')
     target.parent.mkdir(exist_ok=True)
     target.parent.chmod(0o755)
+    # Der Index ist der Einstiegspunkt für den Browser. Zuerst alle Belege
+    # der neuen Version bereitstellen, dann erst den Index austauschen.
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         data=Path(tmp)/'data';shutil.copytree(stage/'observations'/index['version'],data)
         for p in data.rglob('*'):p.chmod(0o755 if p.is_dir() else 0o644)

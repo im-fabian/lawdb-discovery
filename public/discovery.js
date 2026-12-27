@@ -197,42 +197,122 @@ WORD          = [^\W\d_]+              (Belegposition in build.py, ss ↔ ß)`) 
       '<li>Bei Änderungen an <code>discovery/signals.py</code>, <code>discovery/build.py</code>, <code>discovery/export.py</code>, <code>discovery/phrases.py</code>, <code>discovery/phrase_source.py</code> oder <code>discovery/topics.py</code> muss diese Dokumentation synchron angepasst werden.</li>'+ 
     '</ul>';
 }
+// Beide Läufe verwenden export.stream(), aber unterschiedliche Textspalten und Stichtage.
+// Nur die gemeinsamen Auswahlregeln hier pflegen. Der Textstellenindex lädt unabhängig von db.
+function judgmentSource(){
+  return `<details><summary>Welche Urteile und Datenbankfelder werden ausgewählt?</summary>
+    <p><code>discovery/export.py</code> liest die in LawDB gespeicherten Angaben aus InfoCuria in einem einheitlichen Datenstand (<code>REPEATABLE READ</code>). Maßgeblich ist das Entscheidungsdatum, auch wenn die Rechtssache in einem früheren Jahr einging.</p>
+    <ul>
+      <li><code>courts.slug IN ('eugh','eug')</code> beschränkt die Auswahl auf Gerichtshof und Gericht der EU.</li>
+      <li><code>court_decisions.decision_type IN ('ARRET','ARRET_DR','ARRET_NP','ARRET_EXT','JUDG','JUDGMENT')</code> erfasst Urteile. Beschlüsse und Verweise wie <code>ARRET_REF</code> scheiden aus.</li>
+      <li><code>decision_date &lt;= --through</code> schließt den Stichtag ein. Die Skripte setzen ihn bei einem neuen Export auf den Vortag in der Zeitzone Europe/Berlin.</li>
+      <li><code>decision_expressions</code> liefert die deutsche Fassung (<code>language='de'</code>, <code>variant='full_text'</code>). Der Text kommt aus <code>document_contents.content_plain</code>. Fehlt er, bleibt das Urteil zunächst im Export.</li>
+      <li>Über <code>court_case_decision</code> werden alle zugehörigen Verfahren aus <code>court_cases</code> zusammengeführt. Pro Rechtsgebiet zählt der Code (<code>subject_matter_codes</code>). Als Bezeichnung dient der deutsche Eintrag aus <code>subject_matter_labels</code>, ersatzweise der Code.</li>
+    </ul>
+    <p>Ein gemeinsames Urteil in mehreren Rechtssachen zählt einmal. Taucht dieselbe Urteilskennung (ECLI, ersatzweise interne ID) im Textabruf doppelt auf, bricht <code>stream()</code> den Export ab.</p></details>`;
+}
+
 function topicsMethod(){
-  // Ältere Exporte können die Modellangabe auslassen. Dann nur gemeinsame Merkmale erklären.
   const model=db.model||'';
   const assignment=model.includes('NMF')
-    ? 'Das Programm sucht Wörter, die oft zusammen vorkommen und für eine Gruppe besonders typisch sind. Es vergibt bis zu zwei Themen je Urteil, wenn auch das zweite gut passt.'
+    ? 'Das Programm erkennt typische Wortkombinationen. Ein Urteil kann bis zu zwei Themen erhalten.'
     : model.includes('E5')
-    ? 'Das Programm vergleicht die Bedeutung von Textausschnitten mit den typischen Inhalten jeder Gruppe. Es wählt das ähnlichste Thema aus.'
+    ? 'Das Programm vergleicht die Bedeutung von Textausschnitten mit den typischen Inhalten jeder Gruppe und wählt höchstens ein Thema.'
     : 'Das Programm vergleicht die verfügbaren Texte und fasst ähnliche Inhalte zu Themen zusammen.';
   return `
-    <p class="bModalLead">Hier zählt das <strong>Urteil</strong>. Steht etwa in fünf Absätzen etwas über Fluggastrechte, zählt das Urteil für dieses Thema höchstens einmal. Unter „Textstellen“ kannst du die einzelnen Abschnitte untersuchen.</p>
-    <h3>Wer legt die Kategorien fest?</h3>
-    <p><strong>Rechtsgebiete</strong> übernimmt LawDB aus den Angaben der EU-Gerichte bei CURIA. Ein Urteil kann zu mehreren Rechtsgebieten gehören.</p>
-    <p><strong>Themen</strong> ermittelt LawDB automatisch aus den verfügbaren deutschen Urteilstexten, möglichst aus den Entscheidungsgründen. ${assignment} Typische Wörter bilden den Namen der Gruppe. Auch ähnliche Formulierungen in ganz unterschiedlichen Fällen können zu einer gemeinsamen Zuordnung führen.</p>
-    <h3>Wie lese ich die Prozentwerte?</h3>
-    <p>Für ein Thema zählen wir, wie viele Urteile des Gerichts im jeweiligen Zeitraum zum Thema gehören. Wir teilen diese Zahl durch die Zahl der Urteile mit auswertbarem Text. Wenn du ein Rechtsgebiet auswählst, zählen nur Urteile aus diesem Gebiet.</p>
-    <p>Bei einer Reihe zu einem Rechtsgebiet bilden alle Urteile mit mindestens einer Rechtsgebietsangabe die Grundlage. Von beispielsweise 100 Urteilen haben 80 eine solche Angabe. Gehören 20 zum Verkehrsrecht, zeigt die Grafik 20 von 80, also <strong>25 %</strong>. Wegen Mehrfachzuordnungen können sich die Anteile auf über 100 % summieren.</p>
-    <h3>Was bedeutet die Nähe auf der Karte?</h3>
-    <p>Jeder Punkt steht für ein Urteil. Die Karte verdichtet viele Textmerkmale auf zwei Richtungen. Nahe Punkte können auf ähnliche Texte hindeuten, auch wenn die Gerichte unterschiedlich entschieden haben. Durch die Vereinfachung können Abstände täuschen.</p>
-    <p>Die Karte zeigt pro Urteil nur das erste zugeordnete Thema. In den Zeitreihen zählen alle Zuordnungen. Der Filter „Thema auf der Karte“ verändert nur die Karte.</p>
-    <details><summary>Welche Reihen werden angezeigt?</summary><p>Ein Thema erscheint ab fünf Treffern. Für einzelne Rechtsgebiete mit mindestens 150 Urteilen zeigen wir bis zu acht der häufigsten Themen. Ein fehlender Eintrag kann also auch ein seltenes Thema sein.</p>
-    ${model?'<p>Verwendetes Modell: '+esc(model)+'</p>':''}</details>`;
+    <p class="bModalLead">Hier zählt das <strong>Urteil</strong>. Steht in fünf Absätzen etwas über Fluggastrechte, zählt das Urteil für dieses Thema höchstens einmal. Unter „Textstellen“ kannst du die einzelnen Abschnitte untersuchen.</p>
+    <p><strong>Datenstand</strong> ${esc(db.asof||'unbekannt')} · <strong>Verwendetes Modell</strong> ${esc(model||'in dieser Ausgabe nicht angegeben')}</p>
+    <h3>1. Wer legt die Kategorien fest?</h3>
+    <p><strong>Rechtsgebiete</strong> übernimmt LawDB aus den Angaben der EU-Gerichte bei CURIA. <strong>Themen</strong> ermittelt LawDB aus den deutschen Urteilstexten. ${assignment} Die angezeigten Stichwörter beschreiben die Gruppe. Ein Urteil kann dazu passen, ohne alle Stichwörter wörtlich zu enthalten.</p>
+    ${judgmentSource()}
+    <details><summary>Welcher Teil des Urteils geht in die Analyse ein?</summary>
+    <p><code>scripts/monthly.sh</code> ruft <code>discovery/export.py</code> auf. Für Themen zählt die Spalte <code>text</code>. Die getrennten Spalten <code>reasons_text</code> und <code>full_text</code> dienen der Formulierungssuche.</p>
+    <ol>
+      <li><code>sections()</code> lässt leere Texte, Platzhalter wie „Urteil“, „Tenor“ oder „Auszug“ und einen bekannten Stahlträger-Verweis leer. Eine Mindestwortzahl gibt es nicht.</li>
+      <li>Die Erkennung trennt den Urteilsspruch ab einer Formel wie „Aus diesen Gründen hat …“ (<code>OPERATIVE</code>) und schneidet ab einer erkannten Kostenüberschrift (<code>COSTS</code>) ab.</li>
+      <li>Vorrang hat der Text nach einer Überschrift wie „Entscheidungsgründe“, „Rechtliche Würdigung“ oder „Zur Sache“ (<code>REASONS</code>, Status <code>reasons</code>). Fehlt sie, sucht das Skript etwa „Zu den Vorlagefragen“ oder „Zur Klage“ (<code>QUESTION</code>, Status <code>partial</code>).</li>
+      <li>Bleibt kein solcher Auszug, nutzt das Skript bei einer eigenen Tenorzeile oder leerem Rest den ursprünglichen Text (<code>operative</code>), sonst den verbliebenen Text (<code>unsegmented</code>). So können auch Sachverhalt und Parteivortrag ein Thema prägen.</li>
+    </ol></details>
+    <h3>2. Wie entstehen die Themen?</h3>
+    <p><code>discovery/topics.py</code> lernt die Gruppen anhand von bis zu 5.000 Urteilen mit Text. Die Auswahl folgt der Reihenfolge der SHA-256-Prüfwerte der Urteils-IDs. So hängt sie nicht von der Reihenfolge des Datenabrufs ab. Das Programm speichert das Modell und verwendet es in späteren Läufen wieder. Für die Analyse ersetzt es ß und ẞ durch ss.</p>
+    <details><summary>Standardverfahren · Wortgewichte und die 45-%-Regel (TF-IDF und NMF)</summary>
+    <p><code>vectorizer()</code> berücksichtigt bis zu 20.000 Wörter aus mindestens vier Buchstaben. Die Liste <code>STOP</code> entfernt häufige Wörter wie „Urteil“ oder „Artikel“. Ab 100 Trainingsurteilen muss ein Wort in mindestens drei Urteilen und in höchstens 65 % der Urteile vorkommen. Bei kleineren Stichproben reicht ein Urteil und die Obergrenze entfällt.</p>
+    <p>TF-IDF gewichtet Wörter höher, wenn sie für einzelne Texte besonders typisch sind. <code>nmf()</code> bildet bis zu 36 Gruppen und benennt jede nach ihren drei stärksten Wörtern. Pro Urteil kommen höchstens die beiden höchsten Gewichte infrage. Das stärkste muss positiv sein. Das zweite muss mindestens 45 % des ersten erreichen. Beträgt das höchste Gewicht 0,80, liegt die Grenze für das zweite bei 0,36. Die Gewichte sind keine Wahrscheinlichkeiten.</p></details>
+    <details><summary>Alternatives Verfahren · Bedeutungsähnlichkeit (E5 und BERTopic)</summary>
+    <p>Bei <code>DISCOVERY_SEMANTIC=1</code> startet der Monatslauf <code>topics.py --semantic</code>. <code>_windows()</code> nimmt bis zu 1.100 Zeichen jeweils am Anfang, in der Mitte und am Ende. Gleiche Startpositionen zählen einmal. <code>intfloat/multilingual-e5-base</code> übersetzt diese Ausschnitte in Zahlenfolgen (Vektoren). Das Programm normiert sie, mittelt sie und normiert das Ergebnis erneut.</p>
+    <p><code>semantic()</code> braucht für ein neues Modell mindestens 20 Urteile. UMAP und BERTopic bilden Gruppen mit <code>min_topic_size=10</code>. Für die drei Namenswörter nutzt das Programm die ersten 4.000 Zeichen je Trainingsauszug und bis zu 20.000 Wörter. Ausreißer bilden kein eigenes Zentrum. Anschließend erhält jedes Urteil den Kandidaten mit der höchsten Kosinusähnlichkeit zum Gruppenzentrum. Hier gibt es keine Mindestähnlichkeit.</p></details>
+    <details><summary>Wann entfällt eine Themenbezeichnung?</summary>
+    <p><code>keep_labels()</code> entfernt doppelte Namen und prüft erst <em>nach</em> der Rangfolge. Fällt ein Thema weg, rückt kein schwächeres nach. Ein Urteil kann deshalb ohne Thema bleiben.</p>
+    <ul>
+      <li>Ein technischer Rest wie „eurlex“ oder „celex“ (<code>_ARTIFACT</code>) genügt. Ebenso genügen zwei verschiedene Wörter aus „juridique“, „avis“ und „important“ (<code>_HEADER</code>).</li>
+      <li>Mindestens zwei verschiedene formale Wörter aus <code>_FORMAL</code> führen zum Ausschluss, wenn „luxemburg“ dabei ist oder alle Wörter dieser Liste angehören.</li>
+      <li>Bei mehrteiligen Namen entfallen Gruppen mit mindestens zwei allgemeinen Begriffen aus <code>_GENERIC</code>, reinen Zahlen oder Wörtern unter drei Zeichen. Auch Mischungen zählen.</li>
+    </ul></details>
+    <h3>3. Wie lese ich die Prozentwerte?</h3>
+    <p>Für jedes Gericht und Quartal teilt <code>discovery/build.py</code> die Zahl der Trefferurteile durch die passende Vergleichsgruppe. Die Reihen verwenden unterschiedliche Grundlagen.</p>
+    <ul><li><strong>Thema</strong> – alle Urteile mit nicht leerem Textauszug, auch solche ohne Themenzuordnung. Ein gewähltes Rechtsgebiet begrenzt Treffer und Vergleichsgruppe.</li>
+    <li><strong>Rechtsgebiet</strong> – alle Urteile mit mindestens einer Rechtsgebietsangabe, auch ohne Text. Haben 80 von 100 Urteilen eine solche Angabe und gehören 20 zum Verkehrsrecht, ergibt das 20 von 80, also <strong>25 %</strong>.</li></ul>
+    <p>Mehrfachzuordnungen können die Summe über 100 % heben. Ein fehlender Text und ein fehlendes Rechtsgebiet betreffen nicht unbedingt dasselbe Urteil.</p>
+    <details><summary>Welche Zeitreihen und Belege werden angezeigt?</summary>
+    <p><code>analyze()</code> bildet Rechtsgebietsreihen schon ab einem Urteil. Ein Thema braucht mindestens fünf Treffer pro Gericht über den gesamten betrachteten Zeitraum. Innerhalb eines Rechtsgebiets sind mindestens 150 Urteile dieses Gerichts erforderlich. Dann erscheinen höchstens acht Themen mit jeweils mindestens fünf Treffern, geordnet nach Trefferzahl und bei Gleichstand nach Bezeichnung.</p>
+    <p>Die Reihe erhält die ersten zwei und letzten drei Treffer nach Datum und ID, ohne Wiederholungen. Bei einem Signal sind es bis zu drei davor und drei danach innerhalb der Vergleichszeiträume. <code>topic_position()</code> sucht das erste Vorkommen eines Namensbestandteils mit mehr als vier Zeichen. Der Auszug beginnt bis zu 110 Zeichen davor, sonst am Textanfang, und umfasst bis zu 300 Zeichen. Er dient der Orientierung und erklärt die Zuordnung nur teilweise.</p></details>
+    <h3>4. Warum unterscheiden sich Karte und Liste?</h3>
+    <p><code>project()</code> verdichtet die Themengewichte oder E5-Vektoren mit einer Hauptkomponentenanalyse (PCA) auf zwei Achsen. Die Karte wird pro Ausgabe neu berechnet. Nahe Punkte können auf ähnliche Texte hindeuten. Aus dem Abstand lässt sich weder die rechtliche Bedeutung noch der Ausgang eines Verfahrens ablesen.</p>
+    <p><code>public/discovery.js</code> zeigt auf der Karte je Urteil mit Koordinaten nur das erste verbliebene Thema oder „Ohne Themenzuordnung“. In den Reihen zählen alle Zuordnungen. Die Suche prüft in der Liste den Reihennamen, auf der Karte das angezeigte Thema und die Rechtsgebiete. „Thema auf der Karte“ filtert nur die Punkte.</p>
+    <details><summary>Wie prüft discovery/signals.py Veränderungen im Zeitverlauf?</summary>${signalDescription()}</details>`;
 }
 
 function passagesMethod(){
   // Die Textstellen haben einen eigenen Datenstand und sind auch ohne latest.json nutzbar.
   return `
     <p class="bModalLead">Ein Urteil kann mehrere Fragen behandeln. Geht es etwa zuerst darum, ob eine Klage zulässig ist, und später um eine Entschädigung, kannst du beide Abschnitte getrennt finden.</p>
-    <h3>Wie entsteht eine Textstelle?</h3>
-    <p>LawDB teilt die deutschen Urteilstexte anhand von Überschriften, Randnummern und Absätzen in Abschnitte von meist 150 bis 400 Wörtern. Ein Abschnitt kann mehrere Randnummern umfassen. Erkannte Kostenabschnitte und der abschließende Entscheidungssatz (Tenor) bleiben bei der Themenbildung außen vor. Die Zuordnung von Überschriften und Randnummern kann fehlerhaft sein.</p>
-    <h3>Wie bekommt ein Abschnitt sein Thema?</h3>
-    <p>Ein Programm vergleicht den Inhalt von bis zu 16.000 unterschiedlichen Textstellen und gruppiert ähnliche Stellen. Für eine weitere Stelle schaut es sich die fünf ähnlichsten Beispiele an. Mindestens drei müssen zum gleichen Thema gehören und mindestens eines davon muss der neuen Stelle ausreichend ähnlich sein. Sonst bleibt sie „Ohne Zuordnung“.</p>
-    <p>Innerhalb großer Themen bilden Abschnitte mit ähnlicher Wortwahl aus mindestens drei Urteilen ein Unterthema. Die „Themenbreite“ zeigt, in wie vielen verschiedenen Urteilen der gesamten Auswertung ein Thema vorkommt. Themen und Nummern können sich bei einer neuen Auswertung ändern.</p>
-    <h3>Warum gibt es mehr Fundstellen als Urteile?</h3>
-    <p>Angenommen, in einem Jahr passen zwei von 100 untersuchten Urteilen zu deiner Suche. Das erste enthält drei passende Abschnitte, das zweite einen. Das ergibt <strong>vier Fundstellen in zwei Urteilen</strong>. Die Jahresgrafik zeigt deshalb <strong>2 %</strong>. Gericht und Rechtsgebiet bestimmen, welche Urteile mit Textstellen als Vergleichsgruppe zählen.</p>
-    <h3>Was findet die Suche?</h3>
-    <p>Das Suchfeld prüft Angaben wie Aktenzeichen, Rechtsgebiet und Themenbezeichnung. Den Wortlaut der Abschnitte durchsucht es nicht.</p>
+    <h3>1. Welche Texte werden untersucht?</h3>
+    <p><code>scripts/passages.sh</code> startet einen eigenen Export mit <code>discovery/export.py --full</code>. Grundlage ist die deutsche Volltextfassung. Maßgeblich ist der Datenstand über den Textstellenfiltern. Er kann vom Stand der Seite „Themen“ abweichen. Ein fortgesetzter Lauf (<code>--resume</code>) behält seinen ursprünglichen Stichtag.</p>
+    ${judgmentSource()}
+    <details><summary>Welche Texte scheiden aus? Wie werden Abschnitte getrennt?</summary>
+    <ol>
+      <li><code>discovery/corpus.py</code> entfernt in <code>snapshot()</code> äußere Leerzeichen. Leere Texte, die alleinstehenden Wörter „Urteil“, „Auszug“ und „Tenor“ sowie Verweise mit dem Anfang „Der vollständige Wortlaut eines für die“ entfallen. Bei mindestens 100 Zeichen und weniger als 1 % Leerzeichen gilt der Text als zu dicht, etwa wenn beim Import Wörter zusammenkleben.</li>
+      <li><code>discovery/clean.py</code> entfernt unter anderem HTML-Markierungen, technische Zeilen, weiche Trennzeichen und erkannten Vorspann. <code>canonical_subjects()</code> vereinheitlicht bekannte ältere Bezeichnungen anhand des Rechtsgebietscodes.</li>
+      <li><code>discovery/segments.py</code> trennt an erkannten Überschriften. Kurze Abschnitte bleiben erhalten. Über 400 Wörter teilt <code>_chunks()</code> in Stücke von 150 bis 400 Wörtern mit einer Zielgröße um 270. In die Wahl der Trennstelle gehen die Entfernung vom Ziel und Zuschläge ein. Eine Randnummer kostet 0, ein Zeilenwechsel 60, ein Satzende 95 und eine sonstige Grenze 240 Punkte. Die niedrigste Summe gewinnt.</li>
+      <li><code>_margins()</code> sucht aufsteigende Randnummern mit Schritten von eins bis drei. Jede Nummer bringt einen Punkt, jeder direkte Anschluss einen weiteren. Erst ab drei Punkten übernimmt das Programm die beste Folge. Listen und Zitate können trotzdem zu Fehlern führen.</li>
+      <li><code>discovery/pilot.py</code> liefert mit <code>passages()</code> auch im Vollauf den Abschnittsfilter. Erkannte Kosten (<code>costs</code>), der Urteilsspruch (<code>operative</code>) und Blöcke ohne Treffer für <code>[a-zäöü]</code> unabhängig von Großschreibung entfallen. Sachverhalt, Parteivortrag und unklare Abschnitte können bleiben. Ohne verbleibenden Block fällt das Urteil aus der Vergleichsgruppe.</li>
+    </ol></details>
+    <h3>2. Wie bekommt ein Abschnitt sein Thema?</h3>
+    <p>Das Programm bildet Gruppen aus bis zu 16.000 unterschiedlichen Textstellen. Für eine neue Stelle vergleicht es die fünf ähnlichsten Beispiele. Mindestens drei müssen dasselbe Thema haben und mindestens eines davon muss der neuen Stelle ausreichend ähnlich sein. Sonst bleibt sie „Ohne Zuordnung“.</p>
+    <details><summary>Wie entstehen die Vergleichsgruppen? E5, UMAP und BERTopic</summary>
+    <p><code>discovery/pilot.py</code> zerlegt in <code>encode_group()</code> lange Abschnitte in möglichst gleich große Fenster mit höchstens 480 Wortbestandteilen (Tokens). Das Modell <code>intfloat/multilingual-e5-base</code> erzeugt für jedes Fenster einen normierten Zahlenvektor. Der Mittelwert wird erneut auf Länge eins gebracht. Dadurch fließt auch das Ende längerer Abschnitte ein.</p>
+    <p><code>discovery/corpus.py</code> wählt in <code>train()</code> je Textschlüssel nur ein Beispiel aus, sortiert nach SHA-256 über Modellkennung, Fensterversion und Text. Identische Texte erhalten dieselbe Zuordnung, bleiben aber als einzelne Fundstellen erhalten.</p>
+    <p>UMAP verdichtet die Vektoren mit Kosinusabstand und festem Startwert 42. BERTopic gruppiert sie mit <code>min_topic_size=12</code>. Für die Namen stehen bis zu 30.000 Wörter ab vier Buchstaben zur Verfügung. <code>IGNORE</code> entfernt häufige und formale Begriffe. <code>vocabulary()</code> schließt technische Reste aus und liefert die häufigste Schreibweise. Bis zu vier typische Wörter bilden den Namen. Die Gruppen und ihre Nummern können sich bei jedem neuen Lauf ändern.</p></details>
+    <details><summary>Wie ähnlich ist ähnlich genug? Die genaue Regel für „Ohne Zuordnung“</summary>
+    <p>Trainingsbeispiele behalten ihre Gruppe, auch den Wert −1 für Ausreißer. Nur für weitere Texte verwendet <code>assign()</code> die folgenden Regeln aus <code>discovery/corpus.py</code>.</p>
+    <ol><li><code>thresholds()</code> sucht für jedes Trainingsbeispiel den ähnlichsten <em>anderen</em> Text seines Themas. Aus diesen Ähnlichkeitswerten ergibt sich die Untergrenze für dieses Thema, das 10. Perzentil. Etwa neun von zehn Werten erreichen oder übertreffen sie.</li>
+    <li><code>predict()</code> sucht die fünf ähnlichsten Trainingsbeispiele über alle Gruppen hinweg. Mindestens drei müssen dasselbe Thema mit einer Nummer ab null haben. Der beste Treffer dieser Mehrheit muss die Untergrenze des Themas erreichen.</li></ol>
+    <p>Angenommen, drei Beispiele gehören zu Thema A, zwei zu B. Liegt die Grenze für A bei 0,80 und der beste A-Treffer bei 0,78, bleibt die Stelle trotz Mehrheit „Ohne Zuordnung“. Sie bleibt auffindbar und zählt weiterhin als analysierte Stelle.</p></details>
+    <h3>3. Wann entsteht ein Unterthema?</h3>
+    <p>Innerhalb großer Themen prüft das Programm, ob in mehreren Urteilen ähnliche Wörter gemeinsam vorkommen. So kann es wiederkehrende Teilfragen sichtbar machen. Viele Absätze aus einem einzigen Urteil reichen dafür nicht.</p>
+    <details><summary>Alle Schwellenwerte und Wortfilter für Unterthemen</summary>
+    <ul><li><code>discovery/corpus.py</code> prüft in <code>subdivide()</code> nur Themen mit mindestens 50 Abschnitten aus mindestens drei Urteilen.</li>
+    <li><code>discovery/refine.py</code> verlangt in <code>split_topic()</code> mindestens 20 geeignete Wörter, die jeweils in mindestens zwei Urteilen vorkommen. TF-IDF gewichtet diese Wörter pro Abschnitt. Bei K-Means erhält jedes Urteil dasselbe Gesamtgewicht. Zehn Abschnitte eines Urteils zählen also je ein Zehntel.</li>
+    <li>Die Zahl der Gruppen ist die durch 30 geteilte und anschließend gerundete Abschnittszahl, begrenzt auf 2 bis 18 (<code>round(Anzahl / 30)</code>, zwölf Starts, Startwert 42). Nur Abschnitte mit mindestens 0,15 Kosinusähnlichkeit zum eigenen Gruppenzentrum bleiben. Danach braucht jede Gruppe mindestens sechs Abschnitte aus mindestens drei Urteilen.</li>
+    <li>Für den Namen zählen Wörter, die in der Gruppe stärker hervortreten als im Oberthema und in mindestens zwei Gruppenurteilen vorkommen. Füllwörter (<code>FILLER</code>) und Wörter aus mehr als einem Viertel aller untersuchten Urteile scheiden als Namen aus. Die Gewichtsdifferenz mal der Quadratwurzel der Zahl der unterstützenden Urteile bestimmt die Rangfolge. Mindestens zwei und höchstens vier Wörter bilden den Namen.</li>
+    <li>Erst wenn mindestens zwei Gruppen alle Bedingungen erfüllen, erscheinen Unterthemen. Übrige Abschnitte behalten ihr Oberthema.</li></ul></details>
+    <h3>4. Warum gibt es mehr Fundstellen als Urteile?</h3>
+    <p>Angenommen, in einem Jahr passen zwei von 100 untersuchten Urteilen zu deiner Suche. Das erste enthält drei passende Abschnitte, das zweite einen. Das ergibt <strong>vier Fundstellen in zwei Urteilen</strong>. Die Jahresgrafik zeigt deshalb <strong>2 %</strong>.</p>
+    <details><summary>Was ändern die einzelnen Filter und die Suche?</summary>
+    <ul><li><strong>Gericht und Rechtsgebiet</strong> bestimmen in <code>public/passagen.js</code> die Vergleichsgruppe je Entscheidungsjahr. <code>filter()</code> zählt jedes passende Urteil mit Textstellen einmal. Das letzte Jahr kann unvollständig sein.</li>
+    <li><strong>Themenbreite</strong> zählt verschiedene Urteile pro Oberthema in der gesamten Ausgabe, vor allen Filtern. „Einzelfall“, „Genau 2 Urteile“ und „Ab 3 Urteilen“ schließen Stellen ohne Thema aus.</li>
+    <li><strong>Thema, Unterthema, Teilbereich und prozessuale Frage</strong> müssen am selben Abschnitt zutreffen. Diese Filter und die Suche ändern die Treffer, die Vergleichsgruppe bleibt gleich. Die Auswahl von Jahr und Urteil grenzt die Fundstellenliste ein.</li>
+    <li><strong>Suche</strong> prüft Teilzeichenfolgen in Aktenzeichen, ECLI, Datum, Gericht und Rechtsgebieten sowie in den Namen von Themen, Unterthemen, Teilbereichen und Fragen. Ein Treffer in den Urteilsdaten gilt für alle sonst passenden Abschnitte des Urteils. Großschreibung, ß/ss und ä/ae, ö/oe, ü/ue sind gleichwertig. Der Wortlaut der Abschnitte wird nicht durchsucht.</li></ul>
+    <p><code>discovery/publish_passages.py</code> schreibt die Filtermerkmale nach <code>data/passages.json</code>. Erst beim Öffnen lädt der Browser die Texte aus einer zur Ausgabe gehörenden Detaildatei. Die Position im Index bestimmt, welcher Beleg erscheint.</p></details>
+    <h3>5. Was bedeutet „Prozessuale Frage“?</h3>
+    <p><code>discovery/issues.py</code> prüft acht Fragen unabhängig vom Themenmodell. Eine Stelle kann mehrere Markierungen tragen.</p>
+    <details><summary>Welche Formulierungen lösen einen Treffer aus?</summary>
+    <p><code>evidence()</code> prüft zuerst die genaueste Überschrift, dann übergeordnete Überschriften und zuletzt den Abschnitt. Für jede Frage bleibt der erste passende wörtliche Beleg erhalten. Die folgenden Beispiele zeigen, wie die Suchmuster <code>_RULES</code> und <code>_BARE</code> arbeiten.</p>
+    <ul><li><strong>Zuständigkeit</strong> – „Zuständigkeit des Gerichtshofs“ oder die eigenständige Überschrift „Zur Zuständigkeit“. „Zuständige Behörde“ allein genügt nicht.</li>
+    <li><strong>Zulässigkeit</strong> – „Zulässigkeit der Klage“ oder „Einrede der Unzulässigkeit“.</li>
+    <li><strong>Beweislast</strong> – auch „Darlegungslast“ oder „Last des Beweises“.</li>
+    <li><strong>Rechtliches Gehör</strong> – auch „Recht auf Anhörung“ oder „Anhörungsrecht“.</li>
+    <li><strong>Rechtsschutzinteresse</strong>, <strong>Klagebefugnis</strong>, <strong>Verteidigungsrechte</strong> und <strong>Rechtskraft</strong> – eigene Wortmuster einschließlich bestimmter Varianten wie „klagebefugt“ oder „materielle Rechtskraft“.</li></ul></details>
     <p class="bModalNote">Der Filter „Prozessuale Frage“ beruht auf typischen Wendungen im Text oder in Überschriften. Auch wenn nur eine Partei die Zulässigkeit bestreitet, kann die Stelle als Treffer erscheinen. Prüfe im Original, wer sich äußert und was das Gericht entschieden hat.</p>`;
 }
 
